@@ -1,0 +1,155 @@
+[build-system]
+requires = ["hatchling~=1.33"]  # New 1.x minors come in on their own, a major is a manual bump; `make test-package` checks the metadata it writes
+build-backend = "hatchling.build"
+
+[project]
+name = "whofrom"
+version = "0.0.0.dev0"  # release.yml writes the version of its tag here, before it builds the package
+description = "Look up an IP address offline: its city and country, and whether it is a VPN, datacenter, Tor exit or privacy relay"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+requires-python = ">=3.12"
+authors = [
+    { name = "Duale AI", email = "hello@duale.ai" },
+]
+keywords = [
+    "ip",
+    "ip-address",
+    "ip-lookup",
+    "geolocation",
+    "geoip",
+    "vpn",
+    "datacenter",
+    "tor",
+    "privacy-relay",
+    "offline",
+    "fraud",
+    "bot-detection",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Internet",
+    "Topic :: Security",
+    "Topic :: System :: Networking",
+    "Typing :: Typed",
+]
+dependencies = [
+    "backports.zstd ; python_version<'3.14'",  # PEP-784 backport for zstd decompression
+    "lmdb~=3.0",  # The data file
+]
+
+[project.optional-dependencies]
+dev = [
+    "aiohttp~=3.11",  # Downloads of the lists, for the build of the data file
+    "babel~=2.19",  # Country aliases, for the build of the data file
+    "hypothesis~=6.0",  # Property-based testing
+    "pyright~=1.1",
+    "pytest~=9.0",
+    "pytest-asyncio~=1.1",
+    "pytest-timeout~=2.3",
+    "pytest-xdist~=3.5",  # Parallel test execution (-n auto)
+    "ruff~=0.7",
+    "tzdata",  # Country codes, for the build of the data file
+    "tenacity~=9.0",  # Retries, for the build of the data file
+    "twine~=7.0",  # Package verification before PyPI upload (7+ reads the Metadata-Version 2.5 of hatchling 1.32+)
+    "vulture~=2.14",  # Dead code detection
+]
+
+[project.urls]
+Homepage = "https://github.com/dualeai/whofrom"
+Documentation = "https://github.com/dualeai/whofrom#readme"
+Repository = "https://github.com/dualeai/whofrom.git"
+Changelog = "https://github.com/dualeai/whofrom/releases"
+Issues = "https://github.com/dualeai/whofrom/issues"
+
+[tool.uv]
+# Supply chain security: reject packages published less than 7 days ago.
+# Protects against typosquatting, account compromise, and dependency confusion
+# by ensuring every release has survived a public quarantine window.
+exclude-newer = "7 days"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/whofrom"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["scripts"]  # The build of the data file is a script, not a part of the package
+timeout = 60
+addopts = [
+    "-v",
+    "--tb=short",
+    "--strict-markers",
+    "-n", "auto",  # pytest-xdist: parallel execution using all CPU cores
+]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+venv = ".venv"
+venvPath = "."
+include = ["src", "scripts"]
+exclude = [".venv*", "tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "A",      # flake8-builtins
+    "ARG",    # flake8-unused-arguments
+    "ASYNC",  # flake8-async
+    "B",      # flake8-bugbear
+    "BLE",    # flake8-blind-except
+    "C4",     # flake8-comprehensions
+    "DTZ",    # flake8-datetimez
+    "E",      # pycodestyle errors
+    "F",      # pyflakes
+    "FBT",    # flake8-boolean-trap
+    "I",      # isort
+    "N",      # pep8-naming
+    "PERF",   # Perflint
+    "PIE",    # flake8-pie
+    "PL",     # Pylint
+    "PTH",    # flake8-use-pathlib
+    "PYI",    # flake8-pyi
+    "Q",      # flake8-quotes
+    "RET",    # flake8-return
+    "RUF",    # Ruff-specific
+    "S",      # flake8-bandit (security)
+    "SIM",    # flake8-simplify
+    "SLF",    # flake8-self
+    "T20",    # flake8-print
+    "TCH",    # flake8-type-checking
+    "TID",    # flake8-tidy-imports
+    "UP",     # pyupgrade
+    "W",      # pycodestyle warnings
+]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/**/*.py" = [
+    "ASYNC240", # pathlib on the local disk: cheaper than the thread hop a fix adds
+]
+"tests/**/*.py" = [
+    "ARG001",   # unused function argument (fixtures, callbacks)
+    "FBT001",   # boolean positional in function definition
+    "PLR2004",  # magic values
+    "S101",     # assert
+    "S104",     # possible binding to all interfaces (0.0.0.0 is an address to look up)
+    "S108",     # probable insecure temp file (test paths are fine)
+    "S603",     # subprocess call
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["whofrom"]

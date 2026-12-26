@@ -1,0 +1,19 @@
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    # Version updates follow the integration branch. Dependabot security updates target
+    # the repository's default branch instead.
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      # Same 7-day release-age delay as pyproject's exclude-newer.
+      default-days: 7
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7

@@ -1,0 +1,501 @@
+"""Build the data file of whofrom from public lists.
+
+- `download <folder>` fetches the lists of the day.
+- `build <folder> <output>` writes whofrom.lmdb and sources.json, which counts what each list held.
+
+A list that cannot be fetched or read, or that holds far less than usual, stops the release: the last one
+then stays the latest.
+
+Two questions, two tables. What is behind an address comes from the first list of SOURCES that holds it.
+Where it is comes from that same list when it says so, else from DB-IP.
+"""
+
+import argparse
+import asyncio
+import csv
+import gzip
+import json
+import logging
+import os
+import re
+from bisect import bisect_left
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from http import HTTPStatus
+from importlib.resources import files
+from ipaddress import ip_network
+from itertools import groupby
+from operator import itemgetter
+from pathlib import Path
+from socket import AF_INET, AF_INET6, inet_pton
+
+import aiohttp
+import lmdb
+from babel.core import get_global
+from tenacity import before_sleep_log, retry, retry_if_exception_type, stop_after_attempt, wait_random_exponential
+
+from whofrom._database import DATE, LISTS, PLACES, Kind
+
+type Range = tuple[int, int, str]
+"""First address, last address, and what is known of them: a reader gives the place, or ""."""
+type Piece = tuple[int, str]
+"""Last address, and what is known since the piece before, or "": the pieces of a table leave no gap."""
+
+logger = logging.getLogger(__name__)
+
+# =============================================================================
+# Constants
+# =============================================================================
+
+# --- What we download, beside SOURCES ---
+
+IPTOASN = {
+    "ip2asn-v4.tsv.gz": "https://iptoasn.com/data/ip2asn-v4.tsv.gz",
+    "ip2asn-v6.tsv.gz": "https://iptoasn.com/data/ip2asn-v6.tsv.gz",
+}
+"""The addresses of each AS, for the lists that choose AS numbers."""
+DBIP_URL = "https://download.db-ip.com/free/"
+DBIP_FILE = "dbip-city-lite-{month}.csv.gz"
+DAY_FILE = "date.txt"
+"""The day of the download, in UTC."""
+
+# --- How we download ---
+
+HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ip-list-reader)"}
+"""Some of these servers refuse the name of an HTTP library."""
+TIMEOUT = aiohttp.ClientTimeout(total=600, sock_connect=30, sock_read=60)
+ATTEMPTS = 4
+AZURE_FILE = "azure.json"
+"""Its address is a page, whose link to the file changes each week."""
+AZURE_LINK = re.compile(r"https://download\.microsoft\.com/download/[\w/-]+/ServiceTags_Public_\d+\.json")
+GITHUB_FILE = "github.json"
+"""Without a token, GitHub answers 60 times an hour to all the machines behind an address."""
+
+# --- What we write ---
+
+DATA_FILE = "whofrom.lmdb"
+SUMMARY_FILE = "sources.json"
+LARGEST_FILE = 8 << 30
+"""LMDB wants a bound: the file takes only the room that it needs."""
+
+# --- What we read ---
+
+NETWORK = re.compile(r"[0-9a-fA-F]+[.:][0-9a-fA-F.:]*/\d+")
+"""A network in any text, such as "3.5.140.0/22"."""
+PLACES_AT_LEAST = 3_300_000
+"""About half of the places in the file of 2026-12-26, neighbours joined. Each list has its own number, in SOURCES."""
+COUNTRIES = frozenset(
+    line.partition("\t")[0]
+    for line in (files("tzdata.zoneinfo") / "iso3166.tab").read_text(encoding="utf-8").splitlines()
+    if not line.startswith("#")
+) | {"XK"}
+"""The countries of ISO 3166-1, from the time zone database, and the code that everyone uses for Kosovo."""
+COUNTRY_ALIASES = get_global("territory_aliases")
+"""Unicode's table: "UK", "GBR" and "826" are GB. A country that split has several successors."""
+
+# =============================================================================
+# Reading a list
+# =============================================================================
+
+
+def number(address: str) -> int:
+    """Much faster than `ip_address`, for the millions of rows of DB-IP."""
+    return int.from_bytes(inet_pton(AF_INET6 if ":" in address else AF_INET, address))
+
+
+def network_range(network: str, place: str) -> Range:
+    """The range of a network such as "3.4.12.4/30". An address alone is a network of one."""
+    parsed = ip_network(network, strict=False)
+    return int(parsed.network_address), int(parsed.broadcast_address), place
+
+
+def country_code(text: str) -> str:
+    """The ISO code of a country, or "" for what is not one, such as "None" or "ZZ"."""
+    code = text.upper()
+    successors = COUNTRY_ALIASES.get(code, [code])
+    return successors[0] if len(successors) == 1 and successors[0] in COUNTRIES else ""
+
+
+def place(country: str, city: str) -> str:
+    """How the data file writes a place, or "" without a country."""
+    code = country_code(country)
+    return code and code + city.partition(" (")[0].strip()  # DB-IP adds the district: "Navi Mumbai (Gavate Wadi)"
+
+
+def read_networks(path: Path) -> Iterator[Range]:
+    """Every network that the file writes, whatever its format."""
+    for network in NETWORK.findall(path.read_text(encoding="utf-8")):
+        yield network_range(network, "")
+
+
+def read_lines(path: Path) -> Iterator[Range]:
+    """One network or address a line. A comment starts with #."""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if network := line.partition("#")[0].strip():
+            yield network_range(network, "")
+
+
+def read_geofeed(path: Path) -> Iterator[Range]:
+    """RFC 8805: network, country, region, city. A line can stop early."""
+    with path.open(encoding="utf-8", newline="") as file:
+        for row in csv.reader(file):
+            network, country, _, city, *_ = [*row, "", "", ""]
+            yield network_range(network, place(country, city))
+
+
+def read_vultr(path: Path) -> Iterator[Range]:
+    for entry in json.loads(path.read_bytes())["subnets"]:
+        yield network_range(entry["ip_prefix"], place(entry["alpha2code"], entry["city"]))
+
+
+def around(servers: Iterable[tuple[str, str]]) -> Iterator[Range]:
+    """The /24 around each VPN server: its customers reach websites from other addresses of that /24.
+
+    A /24 with servers in two places gets no place here, so DB-IP places each part of it.
+    """
+    places: defaultdict[str, set[str]] = defaultdict(set)
+    for address, where in servers:
+        places[address.rpartition(".")[0]].add(where)
+    for start, found in places.items():
+        yield network_range(f"{start}.0/24", found.pop() if len(found) == 1 else "")
+
+
+def read_mullvad(path: Path) -> Iterator[Range]:
+    relays = json.loads(path.read_bytes())
+    return around((relay["ipv4_addr_in"], place(relay["country_code"], relay["city_name"])) for relay in relays)
+
+
+def read_protonvpn(path: Path) -> Iterator[Range]:
+    return around(
+        (server["EntryIP"], place(logical["ExitCountry"], logical["City"]))
+        for logical in json.loads(path.read_bytes())["LogicalServers"]
+        if logical["EntryCountry"] == logical["ExitCountry"]  # else the address is only the first of two hops
+        for server in logical["Servers"]
+    )
+
+
+def read_asn(path: Path) -> Iterator[Range]:
+    """The addresses, given by IPtoASN, of the AS numbers (whole companies) that X4BNet chooses.
+
+    We do not take the lists that X4BNet builds from this choice: they carry a share-alike licence.
+    """
+    # "-AS12360" is an AS that X4BNet leaves out
+    chosen = set(re.findall(r"^AS(\d+)\b", path.read_text(encoding="utf-8"), re.MULTILINE))
+    for table in IPTOASN:
+        with gzip.open(path.with_name(table), "rt", encoding="utf-8") as file:
+            for first, last, asn, _ in (row.split("\t", 3) for row in file):
+                if asn in chosen:
+                    yield number(first), number(last), ""
+
+
+# =============================================================================
+# The lists
+# =============================================================================
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    """A list of networks, and what it says of them."""
+
+    file: str
+    """Its name in the download folder."""
+    url: str
+    kind: Kind
+    provider: str
+    read: Callable[[Path], Iterable[Range]]
+    at_least: int
+    """About half of the networks that it held on 2026-12-26: with fewer, it is not the list that we know."""
+
+
+SOURCES = (
+    Source("tor.txt", "https://check.torproject.org/torbulkexitlist", Kind.TOR, "", read_lines, 600),
+    Source(
+        "icloud-private-relay.csv",
+        "https://mask-api.icloud.com/egress-ip-ranges.csv",
+        Kind.RELAY,
+        "iCloud Private Relay",
+        read_geofeed,
+        140_000,
+    ),
+    Source("mullvad.json", "https://api.mullvad.net/www/relays/all/", Kind.VPN, "Mullvad", read_mullvad, 130),
+    Source(
+        "protonvpn.json",
+        "https://raw.githubusercontent.com/tn3w/ProtonVPN-IPs/master/protonvpn_logicals.json",
+        Kind.VPN,
+        "ProtonVPN",
+        read_protonvpn,
+        150,
+    ),
+    Source(
+        "x4bnet-vpn-asn.txt",
+        "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/input/vpn/ASN.txt",
+        Kind.VPN,
+        "",
+        read_asn,
+        2_900,
+    ),
+    Source(
+        "x4bnet-vpn-manual.txt",
+        "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/input/vpn/ips/Manual.txt",
+        Kind.VPN,
+        "",
+        read_lines,
+        1,
+    ),
+    Source(
+        "x4bnet-vpn-pia.txt",
+        "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/input/vpn/ips/pia.txt",
+        Kind.VPN,
+        "",
+        read_lines,
+        800,
+    ),
+    Source(
+        "x4bnet-vpn-protonvpn.txt",
+        "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/input/vpn/ips/protonvpn.txt",
+        Kind.VPN,
+        "",
+        read_lines,
+        1_300,
+    ),
+    Source("aws.json", "https://ip-ranges.amazonaws.com/ip-ranges.json", Kind.DATACENTER, "AWS", read_networks, 9_000),
+    Source(
+        "azure.json",
+        "https://www.microsoft.com/en-us/download/details.aspx?id=56519",
+        Kind.DATACENTER,
+        "Azure",
+        read_networks,
+        50_000,
+    ),
+    # Before Google, whose list holds it too
+    Source(
+        "google-cloud.json",
+        "https://www.gstatic.com/ipranges/cloud.json",
+        Kind.DATACENTER,
+        "Google Cloud",
+        read_networks,
+        580,
+    ),
+    Source("google.json", "https://www.gstatic.com/ipranges/goog.json", Kind.DATACENTER, "Google", read_networks, 70),
+    Source(
+        "oracle-cloud.json",
+        "https://docs.oracle.com/iaas/tools/public_ip_ranges.json",
+        Kind.DATACENTER,
+        "Oracle Cloud",
+        read_networks,
+        700,
+    ),
+    Source("fastly.json", "https://api.fastly.com/public-ip-list", Kind.DATACENTER, "Fastly", read_networks, 12),
+    Source("cloudflare-v4.txt", "https://www.cloudflare.com/ips-v4", Kind.DATACENTER, "Cloudflare", read_networks, 7),
+    Source("cloudflare-v6.txt", "https://www.cloudflare.com/ips-v6", Kind.DATACENTER, "Cloudflare", read_networks, 3),
+    Source(
+        "yandex-cloud-ipv4.md",
+        "https://raw.githubusercontent.com/yandex-cloud/docs/master/en/_includes/public-ip/ru/vpc-ipv4.md",
+        Kind.DATACENTER,
+        "Yandex Cloud",
+        read_networks,
+        17,
+    ),
+    Source(
+        "yandex-cloud-ipv6.md",
+        "https://raw.githubusercontent.com/yandex-cloud/docs/master/en/_includes/public-ip/ru/vpc-ipv6.md",
+        Kind.DATACENTER,
+        "Yandex Cloud",
+        read_networks,
+        1,
+    ),
+    Source(
+        "yandex-cloud-baremetal.md",
+        "https://raw.githubusercontent.com/yandex-cloud/docs/master/en/_includes/public-ip/ru/baremetal.md",
+        Kind.DATACENTER,
+        "Yandex Cloud",
+        read_networks,
+        4,
+    ),
+    Source(
+        "yandex-cloud-cdn.json",
+        "https://tech.cdn.yandex.net/prefixes/yc.json",
+        Kind.DATACENTER,
+        "Yandex Cloud",
+        read_networks,
+        60,
+    ),
+    Source(
+        "digitalocean.csv",
+        "https://digitalocean.com/geo/google.csv",
+        Kind.DATACENTER,
+        "DigitalOcean",
+        read_geofeed,
+        600,
+    ),
+    Source("vultr.json", "https://geofeed.constant.com/?json", Kind.DATACENTER, "Vultr", read_vultr, 250),
+    Source("github.json", "https://api.github.com/meta", Kind.DATACENTER, "GitHub", read_networks, 4_100),
+    Source(
+        "x4bnet-datacenter-asn.txt",
+        "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/input/datacenter/ASN.txt",
+        Kind.DATACENTER,
+        "",
+        read_asn,
+        30_000,
+    ),
+)
+"""The first list that holds an address says what is behind it.
+
+README promises the order of the kinds: Tor, relay, VPN, datacenter. Within a kind, X4BNet comes last: it
+names no provider.
+"""
+
+
+def networks_of(source: Source, folder: Path) -> list[Range]:
+    """What a list says of each network, or an error when it does not look like the list that we know."""
+    networks = [
+        (first, last, f"{source.kind}\t{source.provider}\t{where}")
+        for first, last, where in source.read(folder / source.file)
+    ]
+    if len(networks) < source.at_least:
+        raise ValueError(f"{source.file}: {len(networks)} networks, at least {source.at_least} expected")
+    return networks
+
+
+def read_places(path: Path) -> Iterator[Piece]:
+    """The rows of DB-IP, in order. They leave no gap: an unknown range has a row too, without a country."""
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as file:
+        for _, last, _, country, _, city, *_ in csv.reader(file):
+            yield number(last), place(country, city)
+
+
+# =============================================================================
+# One answer for each address
+# =============================================================================
+
+
+def cut_overlaps(lists: list[list[Range]]) -> Iterator[Piece]:
+    """One text for each address: the first list that holds it wins, then the narrowest range of that list."""
+    bounds = sorted({0}.union(*({first, last + 1} for ranges in lists for first, last, _ in ranges)))
+    texts = [""] * len(bounds)
+    # From one bound to the next, every address has the same text: the winner writes last
+    for ranges in reversed(lists):
+        for first, last, text in sorted(ranges, key=lambda each: each[0] - each[1]):
+            start, end = bisect_left(bounds, first), bisect_left(bounds, last + 1)
+            texts[start:end] = [text] * (end - start)
+    for after, text in zip(bounds[1:], texts, strict=False):
+        yield after - 1, text
+
+
+# =============================================================================
+# Commands
+# =============================================================================
+
+
+@retry(
+    retry=retry_if_exception_type((aiohttp.ClientError, TimeoutError)),
+    stop=stop_after_attempt(ATTEMPTS),
+    wait=wait_random_exponential(),
+    before_sleep=before_sleep_log(logger, logging.WARNING),
+    reraise=True,
+)
+async def fetch(session: aiohttp.ClientSession, url: str, token: str | None) -> bytes:
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    async with session.get(url, headers=headers) as response:
+        response.raise_for_status()
+        return await response.read()
+
+
+async def fetch_list(session: aiohttp.ClientSession, name: str, url: str) -> tuple[str, bytes]:
+    token = os.environ.get("GITHUB_TOKEN") if name == GITHUB_FILE else None
+    body = await fetch(session, url, token)
+    if name != AZURE_FILE:
+        return name, body
+    link = AZURE_LINK.search(body.decode())
+    if not link:
+        raise ValueError(f"{url} has no link to the list of Azure")
+    return name, await fetch(session, link[0], None)
+
+
+async def fetch_places(session: aiohttp.ClientSession, today: date) -> tuple[str, bytes]:
+    """DB-IP's file of this month, or of last month: the new one comes hours after the month begins."""
+    this_month = today.replace(day=1)
+    name = DBIP_FILE.format(month=f"{this_month:%Y-%m}")
+    try:
+        return name, await fetch(session, DBIP_URL + name, None)
+    except aiohttp.ClientResponseError as error:
+        if error.status != HTTPStatus.NOT_FOUND:
+            raise
+        name = DBIP_FILE.format(month=f"{this_month - timedelta(days=1):%Y-%m}")
+        return name, await fetch(session, DBIP_URL + name, None)
+
+
+async def download(folder: Path) -> None:
+    """Fetch every list, all at once, into a new folder."""
+    folder.mkdir(parents=True)
+    today = datetime.now(UTC).date()
+    async with aiohttp.ClientSession(headers=HEADERS, timeout=TIMEOUT) as session, asyncio.TaskGroup() as tasks:
+        urls = {source.file: source.url for source in SOURCES} | IPTOASN
+        fetching = [tasks.create_task(fetch_list(session, name, url)) for name, url in urls.items()]
+        fetching.append(tasks.create_task(fetch_places(session, today)))
+    for name, body in (task.result() for task in fetching):
+        (folder / name).write_bytes(body)
+        logger.info("%s: %s bytes", name, f"{len(body):,}")
+    (folder / DAY_FILE).write_text(today.isoformat())
+
+
+def write(path: Path, day: str, lists: Iterable[Piece], places: Iterable[Piece]) -> int:
+    """Write the data file from pieces in order, and return how many the places take.
+
+    Neighbours that say the same are joined.
+    """
+    path.unlink(missing_ok=True)
+    count = 0
+    with (
+        lmdb.open(str(path), subdir=False, lock=False, max_dbs=2, map_size=LARGEST_FILE) as environment,
+        environment.begin(write=True) as transaction,
+    ):
+        transaction.put(DATE, day.encode())
+        for table, pieces in ((LISTS, lists), (PLACES, places)):
+            records = (
+                (max(last for last, _ in same).to_bytes(16), text.encode())
+                for text, same in groupby(pieces, key=itemgetter(1))
+            )
+            with transaction.cursor(environment.open_db(table, transaction)) as cursor:
+                given, count = cursor.putmulti(records, append=True)
+                if count < given:  # LMDB drops a piece that is out of order, without an error
+                    raise ValueError(f"{given - count} pieces of {table.decode()} are out of order")
+    return count
+
+
+async def build(folder: Path, output: Path) -> None:
+    """Write whofrom.lmdb and sources.json from a download folder."""
+    lists = await asyncio.gather(*(asyncio.to_thread(networks_of, source, folder) for source in SOURCES))
+    [places_path] = folder.glob(DBIP_FILE.format(month="*"))
+    day = (folder / DAY_FILE).read_text()
+    output.mkdir(parents=True, exist_ok=True)
+    places = write(output / DATA_FILE, day, cut_overlaps(lists), read_places(places_path))
+    if places < PLACES_AT_LEAST:
+        raise ValueError(f"DB-IP: {places} pieces, at least {PLACES_AT_LEAST} expected")
+    month = places_path.name.removeprefix("dbip-city-lite-").removesuffix(".csv.gz")
+    networks = {source.file: len(networks) for source, networks in zip(SOURCES, lists, strict=True)}
+    summary = json.dumps({"date": day, "dbip_month": month, "networks": networks, "places": places}, indent=2)
+    (output / SUMMARY_FILE).write_text(summary + "\n")
+    logger.info(summary)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Build the data file of whofrom.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    fetching = commands.add_parser("download", help="Fetch the lists of the day into a new folder.")
+    building = commands.add_parser("build", help="Write whofrom.lmdb and sources.json from that folder.")
+    for command in (fetching, building):
+        command.add_argument("folder", type=Path)
+    building.add_argument("output", type=Path)
+    arguments = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if arguments.command == "download":
+        asyncio.run(download(arguments.folder))
+    else:
+        asyncio.run(build(arguments.folder, arguments.output))
+
+
+if __name__ == "__main__":
+    main()
