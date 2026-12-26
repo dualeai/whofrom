@@ -1,19 +1,16 @@
-"""A small made-up data file, and a stand-in for GitHub's release pages."""
+"""A small made-up data file, and a machine that has it or that must download it."""
 
-import hashlib
-import json
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from contextlib import contextmanager
 from ipaddress import ip_network
 from pathlib import Path
-from threading import Thread
 
 import build_database
 import pytest
 
 import whofrom
+from tests.github import GitHub, github_on_this_machine
 from whofrom import Kind, _download, _lookup
 
 if sys.version_info >= (3, 14):
@@ -58,82 +55,29 @@ def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder
 
 
+@contextmanager
+def installed(data_file: Path, cache: Path) -> Iterator[None]:
+    """A process that has not opened anything yet, on a machine whose cache holds this data file. No network."""
+    folder = cache / f"v{whofrom.__version__}"
+    folder.mkdir(parents=True)
+    (folder / "whofrom.lmdb").symlink_to(data_file)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("WHOFROM_CACHE_DIR", str(cache))
+        patch.setenv("WHOFROM_OFFLINE", "1")
+        patch.setattr(_lookup, "_database", None)
+        yield
+
+
 @pytest.fixture
-def data(cache: Path, made_up_file: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The made-up data file, already in the cache folder. The network is refused."""
-    monkeypatch.setenv("WHOFROM_OFFLINE", "1")
-    path = cache / f"v{whofrom.__version__}" / "whofrom.lmdb"
-    path.parent.mkdir(parents=True)
-    path.write_bytes(made_up_file.read_bytes())
-    return path
-
-
-@dataclass
-class Request:
-    path: str
-    authorization: str | None
-
-
-@dataclass
-class GitHub:
-    """GitHub's release API and its download pages, on this machine: the test host cannot run the real ones."""
-
-    url: str
-    archive: bytes
-    tag: str = "v1.2.3"
-    digest: str | None = None
-    assets: list[dict[str, object]] | None = None
-    release_statuses: list[int] = field(default_factory=list)
-    """Answers to the next calls of the API. Then it answers 200."""
-    archive_statuses: list[int] = field(default_factory=list)
-    cut_downloads: int = 0
-    """How many downloads stop half way."""
-    moved_to: str | None = None
-    requests: list[Request] = field(default_factory=list)
-
-    def asked(self, word: str) -> list[Request]:
-        return [request for request in self.requests if word in request.path]
+def data(tmp_path: Path, made_up_file: Path) -> Iterator[None]:
+    """`lookup` answers from the made-up data file."""
+    with installed(made_up_file, tmp_path / "cache"):
+        yield
 
 
 @pytest.fixture
 def github(made_up_file: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[GitHub]:
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            pages.requests.append(Request(self.path, self.headers.get("Authorization")))
-            if self.path.startswith("/api/"):
-                status = pages.release_statuses.pop(0) if pages.release_statuses else 200
-                assets = pages.assets
-                if assets is None:
-                    digest = pages.digest or "sha256:" + hashlib.sha256(pages.archive).hexdigest()
-                    assets = [{"name": "sources.json"}, {"name": "whofrom.lmdb.zst", "digest": digest}]
-                body = json.dumps({"tag_name": pages.tag, "assets": assets}).encode()
-                location = pages.moved_to if status == 301 else None
-            else:
-                status = pages.archive_statuses.pop(0) if pages.archive_statuses else 200
-                body, location = pages.archive, None
-            self.send_response(status)
-            if location:
-                self.send_header("Location", location)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            if self.path.startswith("/download/") and pages.cut_downloads:
-                pages.cut_downloads -= 1
-                body = body[: len(body) // 2]
-            self.wfile.write(body)
-
-        def log_message(self, *arguments: object) -> None:
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    pages = GitHub(f"http://127.0.0.1:{server.server_port}", zstd.compress(made_up_file.read_bytes()))
-    monkeypatch.setattr(_download, "_RELEASES_API", f"{pages.url}/api")
-    monkeypatch.setattr(_download, "_RELEASES", f"{pages.url}/download")
+    """GitHub offers the made-up data file."""
     monkeypatch.setattr(_download, "_RETRY_DELAY_SECONDS", 0)
-    thread = Thread(target=server.serve_forever, args=(0.01,))
-    thread.start()
-    try:
-        yield pages
-    finally:
-        server.shutdown()
-        thread.join()
-        server.server_close()
+    with github_on_this_machine(zstd.compress(made_up_file.read_bytes())) as stand_in:
+        yield stand_in

@@ -4,15 +4,13 @@ import fcntl
 import hashlib
 import json
 import logging
-import os
 import shutil
 import sys
 import time
-from collections.abc import Iterator
 from http import HTTPStatus
 from http.client import HTTPException
+from io import BytesIO
 from pathlib import Path
-from typing import cast
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -33,13 +31,12 @@ ARCHIVE = f"{FILE}.zst"
 _RELEASES_API = "https://api.github.com/repos/dualeai/whofrom/releases"
 _RELEASES = "https://github.com/dualeai/whofrom/releases/download"
 
-_CHUNK = 1024 * 1024
 _METADATA_TIMEOUT_SECONDS = 15
 _STALL_TIMEOUT_SECONDS = 30
 """A download has no total limit: only a stall ends it."""
 _ATTEMPTS = 3
 _RETRY_DELAY_SECONDS = 1.0
-"""Doubled after each attempt."""
+"""Multiplied by the number of attempts so far."""
 
 
 def ensure_file() -> Path:
@@ -65,9 +62,7 @@ def ensure_file() -> Path:
             try:
                 if not path.is_file():
                     _install(path)
-            finally:
-                # Closing is not enough: a process forked during the download holds a copy of the open file,
-                # and the lock with it, so it would wait for itself
+            finally:  # closing is not enough: a process forked during the download holds the same lock
                 fcntl.flock(lock, fcntl.LOCK_UN)
     except OSError as error:
         raise ConfigError(
@@ -78,39 +73,32 @@ def ensure_file() -> Path:
 
 
 def _install(path: Path) -> None:
-    """Download, check and unpack under other names, then put the whole file in place at once."""
-    archive = path.with_name(f"{ARCHIVE}.part")
+    """Download and unpack under another name, then put the whole file in place at once."""
+    tag, digest = _published_archive()
+    archive = _download(f"{_RELEASES}/{tag}/{ARCHIVE}", digest)
     unpacked = path.with_name(f"{FILE}.part")
     try:
-        tag, digest = _published_archive()
-        _download(f"{_RELEASES}/{tag}/{ARCHIVE}", archive, digest)
-        with ZstdFile(archive) as source, unpacked.open("wb") as target:
-            shutil.copyfileobj(source, target, _CHUNK)
-            target.flush()
-            # A file cut short by a power failure would crash each process that reads it
-            os.fsync(target.fileno())
+        with ZstdFile(BytesIO(archive)) as source, unpacked.open("wb") as target:
+            shutil.copyfileobj(source, target)
         unpacked.replace(path)
         logger.info("Data file ready", extra={"path": str(path)})
     finally:
-        archive.unlink(missing_ok=True)
         unpacked.unlink(missing_ok=True)
 
 
 def _published_archive() -> tuple[str, str]:
     """The release tag of this version, and the digest that GitHub computed for its archive."""
-    # A version that no release carries, such as a clone of the repository, reads the latest data
+    # A clone of the repository (".dev") has no release of its own: it takes the latest data, once. Delete its
+    # v0.0.0.dev0 folder to refresh the data, or when the format of the file changes.
     wanted = "latest" if ".dev" in __version__ else f"tags/v{__version__}"
     request = Request(f"{_RELEASES_API}/{wanted}", headers={"Accept": "application/vnd.github+json"})  # noqa: S310 - constant https address
     if token := github_token():
         request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with urlopen(request, timeout=_METADATA_TIMEOUT_SECONDS) as response:  # noqa: S310 - constant https address
-            release = cast("dict[str, object]", json.load(response))
-        tag = cast("str", release["tag_name"])
-        assets = {
-            cast("str", asset["name"]): asset.get("digest")
-            for asset in cast("list[dict[str, object]]", release["assets"])
-        }
+            release = json.load(response)
+        tag: str = release["tag_name"]
+        digests: dict[str, str] = {asset["name"]: asset["digest"] for asset in release["assets"]}
     except HTTPError as error:
         if error.code == HTTPStatus.NOT_FOUND:
             raise ConfigError(f"GitHub has no release of whofrom {__version__}: install another version.") from error
@@ -124,40 +112,25 @@ def _published_archive() -> tuple[str, str]:
         raise TransientError(f"GitHub did not describe the release of whofrom {__version__}: {error}") from error
     except (OSError, HTTPException, ValueError, KeyError) as error:
         raise TransientError(f"GitHub did not describe the release of whofrom {__version__}: {error!r}") from error
-    if ARCHIVE not in assets:
+    if ARCHIVE not in digests:
         raise TransientError(f"The data file of whofrom {tag} is not published yet: try again in a few minutes.")
-    digest = assets[ARCHIVE]
-    if not isinstance(digest, str) or not digest.startswith("sha256:"):
-        raise TransientError(f"GitHub gives no SHA-256 for the data file of whofrom {tag}: try again later.")
-    return tag, digest.removeprefix("sha256:")
+    return tag, digests[ARCHIVE]
 
 
-def _download(url: str, target: Path, digest: str) -> None:
-    """Download into `target`, and try again after a network failure or a wrong digest."""
+def _download(url: str, digest: str) -> bytes:
+    """The archive, asked again after a network failure or a wrong digest."""
+    failure = ""
     for attempt in range(1, _ATTEMPTS + 1):
         logger.info("Downloading the data file", extra={"url": url, "attempt": attempt})
         try:
-            sha256 = hashlib.sha256()
-            with target.open("wb") as file:
-                for chunk in _chunks(url):
-                    sha256.update(chunk)
-                    file.write(chunk)
-            if sha256.hexdigest() != digest:
-                raise TransientError(f"{url} does not match the SHA-256 that GitHub gives for it: {digest}")
-        except TransientError:
-            if attempt == _ATTEMPTS:
-                raise
-            logger.warning("Download failed, trying again", extra={"url": url, "attempt": attempt}, exc_info=True)
-            time.sleep(_RETRY_DELAY_SECONDS * 2 ** (attempt - 1))
-        else:
-            return
-
-
-def _chunks(url: str) -> Iterator[bytes]:
-    """The body of a response. Only a network failure becomes a TransientError, never a full disk."""
-    try:
-        with urlopen(url, timeout=_STALL_TIMEOUT_SECONDS) as response:  # noqa: S310 - constant https address
-            while chunk := response.read(_CHUNK):
-                yield chunk
-    except (OSError, HTTPException) as error:
-        raise TransientError(f"Could not download {url}: {error!r}") from error
+            with urlopen(url, timeout=_STALL_TIMEOUT_SECONDS) as response:  # noqa: S310 - constant https address
+                archive: bytes = response.read()
+            if f"sha256:{hashlib.sha256(archive).hexdigest()}" == digest:
+                return archive
+            failure = f"it does not match the SHA-256 that GitHub gives for it: {digest}"
+        except (OSError, HTTPException) as error:
+            failure = repr(error)
+        logger.warning("Download failed", extra={"url": url, "attempt": attempt, "failure": failure})
+        if attempt < _ATTEMPTS:
+            time.sleep(_RETRY_DELAY_SECONDS * attempt)
+    raise TransientError(f"Could not download {url}: {failure}")

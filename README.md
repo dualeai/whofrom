@@ -83,7 +83,7 @@ An address can be in several lists, such as a VPN that rents its servers in a cl
 
 ## Data file and offline use
 
-The first `lookup()` of a new version downloads its data file from [GitHub Releases](https://github.com/dualeai/whofrom/releases), checks it, and unpacks it. That can take a minute, and the call waits. In a server, call `prefetch()` when the application starts, or while you build its image:
+The first `lookup()` of a public address, in each new version, downloads the data file from [GitHub Releases](https://github.com/dualeai/whofrom/releases), checks it, and unpacks it. That can take a minute, and the call waits. In a server, call `prefetch()` when the application starts, or while you build its image:
 
 ```dockerfile
 FROM python:3.14-slim
@@ -98,7 +98,7 @@ The image grows by about 370 MB. Set `WHOFROM_CACHE_DIR` in it: without it, the 
 
 - **Where it goes.** One folder per version, in `~/.cache/whofrom` on Linux and `~/Library/Caches/whofrom` on macOS.
 - **Old versions.** whofrom never deletes the file of an old version. Delete its folder when no process uses it.
-- **Threads and processes.** Call `lookup()` from any thread, and before or after a fork. On macOS, call `prefetch()` first: the system can stop a process that was forked during a download. Processes that start together download the file once, and share its memory.
+- **Threads and processes.** Call `lookup()` from any thread. Call `prefetch()` before your application forks: a process that is forked during a download can hang or crash. Processes that start together download the file once, and share its memory.
 - **Async code.** `lookup()` is a plain function. Once the file is there, it reads it and never waits for the network.
 - **Many machines behind one address.** Without a token, GitHub accepts 60 calls an hour from one address, and each download makes one. Set `GITHUB_TOKEN` to raise the limit.
 
@@ -120,7 +120,7 @@ To report a vulnerability, follow the [security policy](https://github.com/duale
 
 | Function | Returns | Raises |
 |----------|---------|--------|
-| `lookup(ip)` | `Result`, or `None` when nothing is known. `ip` is a `str`, an `IPv4Address` or an `IPv6Address` | `ValueError`: the text is not an IP address, such as `8.8.8.8:443`. `TypeError`: another type. The errors of `prefetch()` when the data file is missing |
+| `lookup(ip)` | `Result`, or `None` when nothing is known. `ip` is a `str`, an `IPv4Address` or an `IPv6Address` | `ValueError`: `ip` is not an IP address, such as `8.8.8.8:443`. The errors of `prefetch()` when the data file is missing |
 | `prefetch()` | The `Path` of the data file, downloaded if this machine does not have it yet | `ConfigError`, `TransientError` |
 | `data_date()` | The `date` on which the data was gathered | The errors of `prefetch()` |
 

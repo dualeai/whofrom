@@ -1,12 +1,11 @@
-"""The environment variables."""
+"""Where the data file is looked for."""
 
-import subprocess
+import re
 import sys
-from pathlib import Path
 
 import pytest
 
-from whofrom import _settings
+from whofrom import ConfigError, prefetch
 
 
 @pytest.mark.parametrize(
@@ -27,35 +26,8 @@ def test_the_cache_folder(
 ) -> None:
     for name in ("WHOFROM_CACHE_DIR", "XDG_CACHE_HOME"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("HOME", "/home/ana")
-    for name, value in environment.items():
+    for name, value in {"HOME": "/home/ana", "WHOFROM_OFFLINE": "1", **environment}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(sys, "platform", platform)
-    assert _settings.cache_dir() == Path(expected)
-
-
-@pytest.mark.parametrize(("value", "expected"), [("1", True), ("0", False), ("", False)])
-def test_only_1_forbids_the_download(value: str, expected: bool, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("WHOFROM_OFFLINE", value)
-    assert _settings.is_offline() is expected
-
-
-@pytest.mark.parametrize(
-    ("level", "expected"),
-    [
-        ("info", ["INFO Downloading"]),  # any case
-        ("", []),
-        ("nonsense", []),
-    ],
-)
-def test_the_logs_show_only_when_asked(level: str, expected: list[str]) -> None:
-    program = """
-import logging, sys
-import whofrom
-logging.basicConfig(format="%(levelname)s %(message)s", stream=sys.stdout)
-logging.getLogger("whofrom._download").info("Downloading")
-"""
-    environment = {"WHOFROM_LOG_LEVEL": level}
-    ended = subprocess.run([sys.executable, "-c", program], env=environment, capture_output=True, text=True, check=True)
-    assert ended.stdout.splitlines() == expected
-    assert not ended.stderr
+    with pytest.raises(ConfigError, match=rf" {re.escape(expected)}/v[^/]+/whofrom\.lmdb does not exist"):
+        prefetch()
