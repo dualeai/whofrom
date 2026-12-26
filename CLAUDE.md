@@ -26,10 +26,10 @@ Key patterns: `sym:Name`, `file:path`, `-file:path`, `lang:python`, `content:reg
 Project examples:
 
 ```sh
-seek 'sym:Database'                                 # find class definition
-seek 'sym:lookup file:src -file:test'               # scoped symbol search
-seek 'content:def .*overlaps lang:python -file:test' # regex + lang filter
-seek 'type:file Makefile'                           # find files by name
+seek 'sym:Database'                                    # find class definition
+seek 'sym:lookup file:src -file:test'                  # scoped symbol search
+seek 'content:"def .*overlaps" lang:python -file:test' # regex + lang filter
+seek 'type:file file:Makefile'                         # find files by name
 ```
 
 Install (if missing): `curl -sSfL https://raw.githubusercontent.com/dualeai/seek/main/install.sh | sh` — requires `universal-ctags`.
@@ -42,7 +42,7 @@ Never use the word "GeoIP" for our code, files, or errors: it is a trademark of 
 
 ## Data sources
 
-`scripts/build_database.py` holds the table of the sources. When you add or remove a source, change the credits in `README.md` and `THIRD_PARTY_NOTICES.md` in the same commit. Read its licence first, and refuse share-alike data.
+`scripts/build_database.py` holds the table of the sources. When you add or remove a source, change the credits in `README.md` and `THIRD_PARTY_NOTICES.md`, and the providers that `README.md` names, in the same commit. Read its licence first, and refuse share-alike data.
 
 A wrong place or a missing range is fixed at its source, never by hand in our file.
 

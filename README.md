@@ -104,7 +104,7 @@ The image grows by about 275 MB. Set `WHOFROM_CACHE_DIR` in it: without it, the 
 
 ## Updates
 
-A new version comes out every day with the data of the day. The data is as old as the version that you installed, so upgrade to refresh it. Pin the version, and let a tool such as Dependabot or Renovate upgrade it for you: without a pin, a cached Docker layer keeps the old data.
+A new version comes out almost every day with the data of the day. The data is as old as the version that you installed, so upgrade to refresh it. Pin the version, and let a tool such as Dependabot or Renovate upgrade it for you: without a pin, a cached Docker layer keeps the old data.
 
 The Tor, VPN and cloud lists change from day to day. The places of DB-IP change once a month. `data_date()` gives the day of your data.
 
@@ -139,7 +139,7 @@ Both errors are a `WhofromError`:
 |----------|---------|-------------|
 | `WHOFROM_CACHE_DIR` | OS cache folder | Folder that holds one folder per version |
 | `WHOFROM_OFFLINE` | unset | `1`: never download. A missing data file raises `ConfigError` |
-| `WHOFROM_LOG_LEVEL` | unset | Level of the `whofrom` logger (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
+| `WHOFROM_LOG_LEVEL` | unset | Level of the `whofrom` logger (`DEBUG`, `INFO`, `WARNING`, `ERROR`). Nothing shows until your application configures `logging` |
 | `GITHUB_TOKEN` | unset | Sent to the GitHub API for the download (higher rate limit) |
 
 ## Credits
@@ -165,6 +165,7 @@ A wrong place or a missing range is corrected by its source: [report a place to 
 To change the code, [open an issue](https://github.com/dualeai/whofrom/issues) first to discuss the change. Clone the [repository](https://github.com/dualeai/whofrom), then:
 
 ```bash
+make install-sys       # Install shellcheck, with Homebrew
 make install           # Set up the environment
 make download build    # Fetch the lists of the day and build the data file, which the tests need
 make test              # Run tests
