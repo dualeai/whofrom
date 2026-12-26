@@ -188,6 +188,17 @@ def test_tor_wins_then_relay_then_vpn_then_datacenter(lists: Path, tmp_path: Pat
     assert [answer and answer.kind for answer in answers] == ["tor", "relay", "vpn", "datacenter"]
 
 
+def test_white_space_in_the_name_of_a_city_becomes_one_space(lists: Path, tmp_path: Path) -> None:
+    """A tab separates the fields of an answer."""
+    (lists / "icloud-private-relay.csv").write_text('172.224.226.0/27,GB,GB-EN,"Milton\tKeynes ",\n')
+    rows = '5.39.0.0,5.39.0.255,EU,FR,,"La \t Rochelle",0,0\n'
+    (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
+    build.build(lists, tmp_path / "build")
+    with installed(tmp_path / "build" / "whofrom.lmdb", tmp_path / "cache"):
+        answers = [lookup(ip) for ip in ("172.224.226.1", "5.39.0.1")]
+    assert [answer and answer.city for answer in answers] == ["Milton Keynes", "La Rochelle"]
+
+
 def test_places_outside_the_public_part_of_ipv6_do_not_stop_the_build(lists: Path, tmp_path: Path) -> None:
     rows = """\
 0.0.0.0,255.255.255.255,EU,NL,,Utrecht,0,0

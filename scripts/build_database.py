@@ -133,7 +133,8 @@ def country_code(text: str) -> str:
 def place(country: str, city: str) -> str:
     """How the data file writes a place, or "" without a country."""
     code = country_code(country)
-    return code and code + city.partition(" (")[0].strip()  # DB-IP adds the district: "Navi Mumbai (Gavate Wadi)"
+    name = " ".join(city.partition(" (")[0].split())  # DB-IP adds the district: "Navi Mumbai (Gavate Wadi)"
+    return code and code + name
 
 
 def read_networks(path: Path) -> Iterator[Range]:
