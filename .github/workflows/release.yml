@@ -1,0 +1,438 @@
+name: Release
+
+# A person publishes a release for new code. The schedule publishes a patch version of `main` with the
+# data of the day. Both take the same path, in one file: PyPI trusts this file by its name.
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: "23 4 * * *"  # Off the full hour, when GitHub delays or drops runs the most
+  workflow_dispatch:
+
+# One release at a time, and none is dropped
+concurrency:
+  group: release
+  queue: max
+  cancel-in-progress: false
+
+# CLI versions are centralized here for easy maintenance
+env:
+  CYCLONEDX_CLI_VERSION: v0.33.1 # https://github.com/CycloneDX/cyclonedx-cli/releases
+
+permissions: {}
+
+jobs:
+  # ==========================================================================
+  # Data File - Everything that can fail on bad data comes before the version exists
+  # ==========================================================================
+
+  data:
+    name: Data file
+    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read  # No write access here: this job reads the lists of many publishers
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install
+        run: make install-deps
+
+      - name: Download the lists
+        run: make download
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the data file
+        run: make build
+
+      - name: Compare with the last release that has data
+        run: |
+          last=$(gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r tag; do
+            if gh release download "$tag" --pattern sources.json --dir last 2>/dev/null; then
+              echo "$tag"
+              break
+            fi
+          done)
+          if [ -z "$last" ]; then
+            echo "No release has data yet"
+          else
+            echo "Comparing with $last"
+            uv run python scripts/build_database.py compare last/sources.json build/sources.json
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run tests
+        run: make test-func
+
+      - name: Compress
+        run: zstd -19 -T0 build/whofrom.lmdb -o build/whofrom.lmdb.zst
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: data
+          path: |
+            build/whofrom.lmdb.zst
+            build/sources.json
+          compression-level: 0
+          retention-days: 7
+
+  version:
+    name: Version
+    needs: data
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: write  # Creates the release of the day
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      # The number is spent before anything is published: a run that fails later never blocks the next one
+      # TODO: a rule of the organization lets only its owners create a `v*` tag, so a daily run stops here.
+      # A release that an owner publishes goes through.
+      - name: Name the version, and create its release on a daily run
+        id: version
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = release ]; then
+            tag="$RELEASE_TAG"
+          else
+            last=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --paginate --jq '.[].ref' \
+              | sed -nE 's|^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' | sort -V | tail -1)
+            if [ -z "$last" ]; then
+              echo "::error::There is no version yet: publish the first release by hand"
+              exit 1
+            fi
+            tag="${last%.*}.$((${last##*.} + 1))"
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --generate-notes \
+              --notes "Daily update of the data."
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+
+  # ==========================================================================
+  # Python Package
+  # ==========================================================================
+
+  python-package:
+    name: Python Package
+    needs: version
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      attestations: write  # Required for GitHub attestations
+      contents: read
+      id-token: write      # Required for Sigstore signing
+    steps:
+      # The full name of the tag: several versions can sit on one commit, and `git describe` must see only this one
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ needs.version.outputs.tag }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: make install-deps
+
+      - name: Inject version from make version
+        run: |
+          VERSION=$(make version-pypi)
+          echo "Injecting version: $VERSION (full: $(make version-full))"
+          [ "v$VERSION" = "$TAG" ]
+          sed -i "s/^version = .*/version = \"$VERSION\"/" pyproject.toml
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+
+      - name: Build package
+        run: uv build
+
+      - name: Verify build artifacts
+        run: |
+          ls -la dist/
+          test -f dist/whofrom-*.whl
+          test -f dist/whofrom-*.tar.gz
+          uv run twine check dist/*
+
+      - name: Generate SBOM (CycloneDX)
+        run: uv export --format cyclonedx1.5 --no-dev --no-emit-project --output-file sbom.cyclonedx.json
+
+      - name: Install CycloneDX CLI
+        run: |
+          curl -sSfL "https://github.com/CycloneDX/cyclonedx-cli/releases/download/${{ env.CYCLONEDX_CLI_VERSION }}/cyclonedx-linux-arm64" -o cyclonedx
+          chmod +x cyclonedx
+
+      - name: Convert to SPDX
+        run: ./cyclonedx convert --input-file sbom.cyclonedx.json --output-file sbom.spdx.json --output-format spdxjson
+
+      - name: Validate SBOMs
+        run: |
+          echo "Validating CycloneDX SBOM..."
+          jq empty sbom.cyclonedx.json
+          echo "- Components: $(jq '.components | length' sbom.cyclonedx.json)"
+          echo "Validating SPDX SBOM..."
+          jq empty sbom.spdx.json
+          echo "- Packages: $(jq '.packages | length' sbom.spdx.json)"
+
+      - name: Attest SBOM (CycloneDX)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+          sbom-path: sbom.cyclonedx.json
+
+      - name: Attest SBOM (SPDX)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+          sbom-path: sbom.spdx.json
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-dist
+          path: dist/
+          retention-days: 7
+
+      - name: Upload SBOM artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: |
+            sbom.cyclonedx.json
+            sbom.spdx.json
+          retention-days: 7
+
+  publish-testpypi:
+    name: Publish to TestPyPI
+    needs: python-package
+    runs-on: ubuntu-24.04  # x64 required: pypi-publish action is amd64 only
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/whofrom
+    permissions:
+      id-token: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist/
+
+      - name: Publish to TestPyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          attestations: true
+          print-hash: true
+          skip-existing: true  # A re-run of a failed job must pass here
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: [python-package, publish-testpypi]
+    runs-on: ubuntu-24.04  # x64 required: pypi-publish action is amd64 only
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/p/whofrom
+    permissions:
+      id-token: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          attestations: true
+          print-hash: true
+
+  # ==========================================================================
+  # Upload to GitHub Release
+  # ==========================================================================
+
+  upload-release:
+    name: Upload to GitHub Release
+    runs-on: ubuntu-24.04-arm
+    needs: [data, version, python-package, publish-pypi]
+    timeout-minutes: 15
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ needs.version.outputs.tag }}
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts/
+
+      - name: Prepare release files
+        run: |
+          mkdir -p release
+          cp artifacts/python-dist/* artifacts/sbom/* artifacts/data/* THIRD_PARTY_NOTICES.md release/
+
+          # Generate checksums
+          (cd release && sha256sum -- * > SHA256SUMS && ls -lh)
+
+          # The licence of the places asks for this credit
+          {
+            echo "Data of $(jq -r .date artifacts/data/sources.json)."
+            echo "Places: [IP Geolocation by DB-IP](https://db-ip.com), City Lite of $(jq -r .dbip_month artifacts/data/sources.json), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)."
+            echo "[Credits](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/THIRD_PARTY_NOTICES.md)"
+          } > credits.md
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+
+      - name: Attest build provenance (data file)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/whofrom.lmdb.zst
+
+      - name: Upload to GitHub release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          body_path: credits.md
+          append_body: true
+          files: release/*
+          fail_on_unmatched_files: true
+
+      - name: Generate job summary
+        run: |
+          {
+            echo "## Release Summary"
+            echo ""
+            echo "### Published To"
+            echo "- [TestPyPI](https://test.pypi.org/p/whofrom)"
+            echo "- [PyPI](https://pypi.org/p/whofrom)"
+            echo ""
+            echo "### Attestations"
+            echo "- GitHub: SBOM (CycloneDX + SPDX), Build Provenance"
+            echo "- PyPI: PEP 740 Digital Attestations"
+            echo ""
+            echo "### Data"
+            jq -r '.networks | to_entries[] | "- \(.key): \(.value)"' artifacts/data/sources.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ==========================================================================
+  # After the Release
+  # ==========================================================================
+
+  check:
+    name: Check (${{ matrix.runner }})
+    needs: [version, upload-release]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-26]
+    steps:
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install the version from PyPI, as a user does
+        run: |
+          uv venv --python 3.14
+          for _ in $(seq 20); do
+            uv pip install --refresh "whofrom==${TAG#v}" && exit 0
+            sleep 15  # PyPI needs a moment to show a new version
+          done
+          exit 1
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+
+      - name: Look up an address
+        run: |
+          uv run --no-project python -c '
+          import whofrom
+          print(whofrom.prefetch(), whofrom.data_date())
+          answer = whofrom.lookup("8.8.8.8")
+          print(answer)
+          assert answer and answer.provider == "Google"
+          '
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  keep-schedule:
+    name: Keep the schedule
+    if: github.event_name != 'release' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # GitHub turns the schedule of a public repository off after 60 days without activity
+      - run: gh workflow enable release.yml
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  alert:
+    name: Alert
+    # A job that runs out of time counts as cancelled, not as failed
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    needs: [data, version, python-package, publish-testpypi, publish-pypi, upload-release, check, keep-schedule]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      # GitHub tells nobody that a scheduled run failed. One issue stays open while the releases fail.
+      - name: Open an issue, or comment on the open one
+        run: |
+          title="The release fails"
+          body="This run failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. If PyPI already has the new version, run the failed jobs again: until its data file is on GitHub, that version cannot answer. If not, users keep the last version. Close this issue once a release passes."
+          number=$(gh issue list --state open --limit 200 --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
