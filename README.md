@@ -45,7 +45,7 @@ Most places come from [IP Geolocation by DB-IP](https://db-ip.com). A web page t
 uv add whofrom       # or: pip install whofrom
 ```
 
-- **Python:** 3.12, 3.13, 3.14.
+- **Python:** 3.12, 3.13, 3.14, 3.15.
 - **OS:** Linux or macOS, x64 or arm64. On Windows, use WSL2.
 - **Disk:** about 40 MB free.
 
