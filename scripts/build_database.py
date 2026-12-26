@@ -105,10 +105,22 @@ def number(address: str) -> int:
     return int.from_bytes(inet_pton(AF_INET6 if ":" in address else AF_INET, address))
 
 
+def is_public(address: str) -> bool:
+    """Whether `lookup` can ask for an address. The numbers of the first IPv6 addresses are also those of IPv4."""
+    return ":" not in address or number(address) >> 125 == 1
+
+
+def address_range(first: str, last: str, place: str) -> Range:
+    """The range between two addresses. All lists come through here, so none can speak for IPv4 by mistake."""
+    if not is_public(first):
+        raise ValueError(f"{first} is not in 2000::/3, the only public part of IPv6")
+    return number(first), number(last), place
+
+
 def network_range(network: str, place: str) -> Range:
     """The range of a network such as "3.4.12.4/30". An address alone is a network of one."""
     parsed = ip_network(network, strict=False)
-    return int(parsed.network_address), int(parsed.broadcast_address), place
+    return address_range(str(parsed.network_address), str(parsed.broadcast_address), place)
 
 
 def country_code(text: str) -> str:
@@ -187,7 +199,7 @@ def read_asn(path: Path) -> Iterator[Range]:
         with gzip.open(path.with_name(table), "rt", encoding="utf-8") as file:
             for first, last, asn, _ in (row.split("\t", 3) for row in file):
                 if asn in chosen:
-                    yield number(first), number(last), ""
+                    yield address_range(first, last, "")
 
 
 # =============================================================================
@@ -360,10 +372,13 @@ def networks_of(source: Source, folder: Path) -> list[Range]:
 
 
 def read_places(path: Path) -> Iterator[Piece]:
-    """The rows of DB-IP, in order. They leave no gap: an unknown range has a row too, without a country."""
+    """The rows of DB-IP, in order. They leave no gap: an unknown range has a row too, without a country.
+
+    A few places are outside 2000::/3, where `lookup` never asks: they are left out.
+    """
     with gzip.open(path, "rt", encoding="utf-8", newline="") as file:
-        for _, last, _, country, _, city, *_ in csv.reader(file):
-            yield number(last), place(country, city)
+        for first, last, _, country, _, city, *_ in csv.reader(file):
+            yield number(last), place(country, city) if is_public(first) else ""
 
 
 # =============================================================================

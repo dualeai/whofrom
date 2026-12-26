@@ -188,6 +188,23 @@ def test_tor_wins_then_relay_then_vpn_then_datacenter(lists: Path, tmp_path: Pat
     assert [answer and answer.kind for answer in answers] == ["tor", "relay", "vpn", "datacenter"]
 
 
+def test_places_outside_the_public_part_of_ipv6_do_not_stop_the_build(lists: Path, tmp_path: Path) -> None:
+    rows = """\
+0.0.0.0,255.255.255.255,EU,NL,,Utrecht,0,0
+::,::2:0:0,EU,IT,,Rome,0,0
+::2:0:1,1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,ZZ,ZZ,,,0,0
+2000::,3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,EU,DE,,Bonn,0,0
+4000::,fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,ZZ,ZZ,,,0,0
+fe00::,fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff,EU,CH,Fribourg,Murten/Morat,0,0
+fe80::,ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,ZZ,ZZ,,,0,0
+"""
+    (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
+    build.build(lists, tmp_path / "build")
+    with installed(tmp_path / "build" / "whofrom.lmdb", tmp_path / "cache"):
+        answers = [lookup(ip) for ip in ("1.1.1.1", "223.255.255.255", "2a00::1")]
+    assert [answer and answer.city for answer in answers] == ["Utrecht", "Utrecht", "Bonn"]
+
+
 def test_the_summary_counts_what_each_list_held(lists: Path, tmp_path: Path) -> None:
     build.build(lists, tmp_path / "build")
     summary = json.loads((tmp_path / "build" / "sources.json").read_text())
@@ -236,6 +253,9 @@ WEB_PAGE = "<!doctype html><title>Sign in</title>"
         ("tor.txt", WEB_PAGE, "Sign in"),
         ("ip2asn-v4.tsv.gz", WEB_PAGE, "gzip"),
         ("mullvad.json", "[]", "mullvad.json: 0 networks"),
+        ("tor.txt", "::/0", "2000::/3"),
+        ("digitalocean.csv", "::808:808,US,,New York,", "2000::/3"),  # its number is that of 8.8.8.8
+        ("google.json", '{"ipv6Prefix": "fc00::/7"}', "2000::/3"),
     ],
 )
 def test_a_list_that_is_not_the_one_we_know_stops_the_build(
@@ -245,6 +265,21 @@ def test_a_list_that_is_not_the_one_we_know_stops_the_build(
     with pytest.raises(Exception, match=reason):
         build.build(lists, tmp_path / "build")
     assert not (tmp_path / "build").exists()
+
+
+def test_an_as_outside_the_public_part_of_ipv6_stops_the_build(lists: Path, tmp_path: Path) -> None:
+    (lists / "ip2asn-v6.tsv.gz").write_bytes(asn_table(("::", "2001:4860::ffff", 16276)))
+    with pytest.raises(ValueError, match="2000::/3"):
+        build.build(lists, tmp_path / "build")
+
+
+def test_a_place_outside_the_public_part_of_ipv6_says_nothing_of_ipv4(lists: Path, tmp_path: Path) -> None:
+    rows = "0.0.0.0,7.255.255.255,EU,NL,,Utrecht,0,0\n::,1fff:ffff::,EU,CH,,Murten,0,0\n"  # IPv4 stops there
+    (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
+    build.build(lists, tmp_path / "build")
+    with installed(tmp_path / "build" / "whofrom.lmdb", tmp_path / "cache"):
+        assert lookup("7.7.7.7") == Result(kind=None, provider=None, city="Utrecht", country="NL")
+        assert lookup("8.8.8.8") is None
 
 
 def test_a_list_with_too_few_networks_stops_the_build(
