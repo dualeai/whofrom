@@ -3,44 +3,38 @@
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
-from ipaddress import ip_network
 from pathlib import Path
 
-import build_database
 import pytest
+from build_database import cut_overlaps, network_range, write
 
 import whofrom
 from tests.github import GitHub, github_on_this_machine
-from whofrom import Kind, _download, _lookup
+from whofrom import _download, _lookup
 
 if sys.version_info >= (3, 14):
     from compression import zstd
 else:
     from backports import zstd
 
-DATE = "2026-11-05"
-"""The day on which the made-up data was gathered."""
-
-
-def piece(network: str, kind: Kind | None, provider: str, place: str) -> build_database.Piece:
-    block = ip_network(network)
-    return int(block[0]), int(block[-1]), kind, provider, place
-
-
-PIECES = [
-    piece("3.5.140.0/22", Kind.DATACENTER, "AWS", "KRSeoul"),
-    piece("5.1.0.0/24", None, "", "FRParis"),
-    piece("5.1.1.0/24", Kind.VPN, "", ""),
-    piece("8.8.8.0/24", Kind.DATACENTER, "Google", "US"),
-    piece("9.9.9.9/32", Kind.TOR, "", "CHZürich"),
-    piece("2a02:26f7::/48", Kind.RELAY, "iCloud Private Relay", "GBLondon"),
+LISTS = [
+    network_range("3.5.140.0/22", "datacenter\tAWS\tKRSeoul"),
+    network_range("5.1.1.0/24", "vpn\t\t"),
+    network_range("8.8.8.0/24", "datacenter\tGoogle\tUS"),
+    network_range("9.9.9.9/32", "tor\t\t"),
+    network_range("2a02:26f7::/48", "relay\tiCloud Private Relay\tGBLondon"),
+]
+PLACES = [
+    network_range("3.5.140.0/24", "USAshburn"),
+    network_range("5.1.0.0/24", "FRParis"),
+    network_range("9.9.9.0/24", "CHZürich"),
 ]
 
 
 @pytest.fixture(scope="session")
 def made_up_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
     path = tmp_path_factory.mktemp("made-up") / "whofrom.lmdb"
-    build_database.write(iter(PIECES), DATE, path)
+    write(path, "2026-11-05", cut_overlaps([LISTS]), cut_overlaps([PLACES]))
     return path
 
 

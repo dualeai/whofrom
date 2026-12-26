@@ -60,23 +60,6 @@ jobs:
       - name: Build the data file
         run: make build
 
-      - name: Compare with the last release that has data
-        run: |
-          last=$(gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r tag; do
-            if gh release download "$tag" --pattern sources.json --dir last 2>/dev/null; then
-              echo "$tag"
-              break
-            fi
-          done)
-          if [ -z "$last" ]; then
-            echo "No release has data yet"
-          else
-            echo "Comparing with $last"
-            uv run python scripts/build_database.py compare last/sources.json build/sources.json
-          fi
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Run tests
         run: make test-func
 
@@ -351,7 +334,7 @@ jobs:
             echo "- PyPI: PEP 740 Digital Attestations"
             echo ""
             echo "### Data"
-            jq -r '.networks | to_entries[] | "- \(.key): \(.value)"' artifacts/data/sources.json
+            jq -r '.networks + {"DB-IP": .places} | to_entries[] | "- \(.key): \(.value)"' artifacts/data/sources.json
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ==========================================================================

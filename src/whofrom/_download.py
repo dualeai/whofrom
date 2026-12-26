@@ -66,7 +66,7 @@ def ensure_file() -> Path:
                 fcntl.flock(lock, fcntl.LOCK_UN)
     except OSError as error:
         raise ConfigError(
-            f"Cannot keep the data file in {folder}: {error}. It needs about 500 MB. "
+            f"Cannot keep the data file in {folder}: {error}. It needs about 300 MB. "
             "WHOFROM_CACHE_DIR chooses another folder."
         ) from error
     return path

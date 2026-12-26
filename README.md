@@ -11,7 +11,7 @@ whofrom tells you where an IP address is and what is behind it: its city and cou
 ```python
 from whofrom import lookup
 
-# The first call downloads the data file from GitHub: about 370 MB on disk
+# The first call downloads the data file from GitHub: about 275 MB on disk
 answer = lookup("3.5.140.1")
 print(answer.kind)  # datacenter
 print(answer.provider)  # AWS
@@ -47,7 +47,7 @@ uv add whofrom       # or: pip install whofrom
 
 - **Python:** 3.12, 3.13, 3.14.
 - **OS:** Linux or macOS, x64 or arm64. On Windows, use WSL2.
-- **Disk:** about 500 MB free for the first download.
+- **Disk:** about 300 MB free.
 
 On Alpine Linux, `pip` compiles the `lmdb` package, so it needs a C compiler.
 
@@ -94,7 +94,7 @@ RUN python -c "import whofrom; whofrom.prefetch()"
 ENV WHOFROM_OFFLINE=1
 ```
 
-The image grows by about 370 MB. Set `WHOFROM_CACHE_DIR` in it: without it, the file goes to the home folder of the user who runs the build, and another user does not find it. Any user can read the file there, even on a read-only disk.
+The image grows by about 275 MB. Set `WHOFROM_CACHE_DIR` in it: without it, the file goes to the home folder of the user who runs the build, and another user does not find it. Any user can read the file there, even on a read-only disk.
 
 - **Where it goes.** One folder per version, in `~/.cache/whofrom` on Linux and `~/Library/Caches/whofrom` on macOS.
 - **Old versions.** whofrom never deletes the file of an old version. Delete its folder when no process uses it.

@@ -25,13 +25,14 @@ class TestAnswers:
     @pytest.mark.parametrize(
         ("ip", "expected"),
         [
-            ("3.5.140.0", AWS),  # first address of the range
+            ("3.5.140.0", AWS),  # first address of the range, which has another place outside the lists
             ("3.5.141.7", AWS),
             ("3.5.143.255", AWS),  # last address of the range
             ("5.1.0.200", Result(kind=None, provider=None, city="Paris", country="FR")),
             ("5.1.1.1", Result(kind=Kind.VPN, provider=None, city=None, country=None)),
             ("8.8.8.8", GOOGLE),
             ("9.9.9.9", Result(kind=Kind.TOR, provider=None, city="Zürich", country="CH")),
+            ("9.9.9.10", Result(kind=None, provider=None, city="Zürich", country="CH")),  # beside it
             ("2a02:26f7:0:1::1", RELAY),
         ],
     )
@@ -45,7 +46,7 @@ class TestAnswers:
             "1.1.1.1",  # before the first range
             "3.5.139.255",
             "3.5.144.0",
-            "9.9.9.10",
+            "9.9.10.0",
             "223.255.255.254",
             "2001:4860:4860::8888",  # after the last IPv4 range, before the first IPv6 one
             "2a02:26f7:1::",
