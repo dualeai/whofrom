@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "whofrom"
-version = "0.0.0.dev0"
+version = "0.0.0.dev0"  # release.yml writes the version of its tag here, before it builds the package
 description = "Look up an IP address offline: its city and country, and whether it is a VPN, datacenter, Tor exit or privacy relay"
 readme = "README.md"
 license = "Apache-2.0"
@@ -55,7 +55,6 @@ dev = [
     "pyright~=1.1",
     "pytest~=9.0",
     "pytest-asyncio~=1.1",
-    "pytest-cov~=7.0",
     "pytest-timeout~=2.3",
     "pytest-xdist~=3.5",  # Parallel test execution (-n auto)
     "ruff~=0.7",
@@ -137,49 +136,19 @@ select = [
     "UP",     # pyupgrade
     "W",      # pycodestyle warnings
 ]
-ignore = [
-    "A002",     # shadowing builtin (common parameter names like input)
-    "ASYNC109", # async function with timeout parameter (common pattern)
-    "E501",     # line too long (handled by formatter)
-    "FBT001",   # boolean positional in function definition (common pattern)
-    "FBT002",   # boolean default positional argument (common pattern)
-    "PLR0911",  # too many return statements
-    "PLR0913",  # too many arguments
-    "S311",     # random for non-crypto
-    "ASYNC240", # Path.exists()/stat() on local disk: cheaper than the thread hop a fix adds
-]
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/**/*.py" = [
-    "BLE001",   # blind except (acceptable in load-test scripts)
-    "PLC0415",  # import outside top-level (fine for scripts)
-    "PLR2004",  # magic values (fine for scripts)
-    "SLF001",   # private member access (needed for diagnostic scripts)
-    "T201",     # print statements (expected in CLI scripts)
+    "ASYNC240", # pathlib on the local disk: cheaper than the thread hop a fix adds
 ]
 "tests/**/*.py" = [
     "ARG001",   # unused function argument (fixtures, callbacks)
-    "ARG002",   # unused method argument (fixtures in test methods)
-    "ARG005",   # unused lambda argument (callbacks)
-    "ASYNC109", # async timeout patterns
-    "ASYNC220", # async subprocess
-    "ASYNC230", # async open
-    "ASYNC251", # time.sleep in async (needed for atime tests)
-    "F841",     # unused variable
     "FBT001",   # boolean positional in function definition
-    "FBT003",   # boolean positional in function call
-    "PLC0415",  # import outside top-level
-    "PLR0915",  # too many statements
     "PLR2004",  # magic values
     "S101",     # assert
-    "S104",     # possible binding to all interfaces (0.0.0.0 in tests is fine)
+    "S104",     # possible binding to all interfaces (0.0.0.0 is an address to look up)
     "S108",     # probable insecure temp file (test paths are fine)
     "S603",     # subprocess call
-    "S607",     # partial executable path
-    "SIM105",   # contextlib.suppress (explicit try-except is clearer in tests)
-    "SIM115",   # context manager for open
-    "SIM117",   # nested with
-    "SLF001",   # private member access (needed for testing internal methods)
 ]
 
 [tool.ruff.lint.isort]

@@ -23,7 +23,7 @@ install:
 	$(MAKE) install-seek
 
 # Code search using seek (trigram index via zoekt, sub-second queries)
-# Usage: seek "pattern" (on PATH via direnv)
+# Usage: seek "pattern"
 # See: https://github.com/dualeai/seek
 install-seek:
 	@curl -sSfL https://raw.githubusercontent.com/dualeai/seek/main/install.sh | sh
@@ -32,7 +32,7 @@ install-deps:
 	uv sync --extra dev
 
 # ============================================================================
-# Upgrade (auto-called targets for dependency updates)
+# Upgrade the lock file
 # ============================================================================
 
 upgrade:
@@ -76,7 +76,7 @@ test-package:
 	@out=$$(mktemp -d) && \
 		{ uv build --out-dir "$$out" && uv run twine check "$$out"/*; rc=$$?; rm -rf "$$out"; exit $$rc; }
 
-# Needs the data file: run `make download build` first
+# Needs the lists and the data file: run `make download build` first
 test-func:
 	uv run pytest tests/ -v -n auto
 
@@ -93,4 +93,4 @@ lint:
 # ============================================================================
 
 clean:
-	rm -rf build downloads .pytest_cache .coverage htmlcov
+	rm -rf build downloads .pytest_cache
