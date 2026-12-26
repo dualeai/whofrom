@@ -1,0 +1,157 @@
+name: Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  # ==========================================================================
+  # Static Analysis - Run immediately, no dependencies
+  # ==========================================================================
+
+  static-python:
+    name: Static / Python
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: make install-deps
+
+      - name: Static checks
+        run: make test-static
+
+  # ==========================================================================
+  # Build - The data file of the day, which the tests need
+  # ==========================================================================
+
+  # The rules of the organization wait for a check with this exact name
+  build:
+    name: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install
+        run: make install-deps
+
+      - name: Download the lists
+        run: make download
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the data file
+        run: make build
+
+      - name: Upload the lists and the data file
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: data
+          path: |
+            build/
+            downloads/
+          retention-days: 1
+
+  # ==========================================================================
+  # Tests - Run after the build completes
+  # ==========================================================================
+
+  test-python:
+    name: Test / Python ${{ matrix.python-version }} (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    needs: build
+    timeout-minutes: 45
+    env:
+      JUNIT_XML: junit-whofrom-${{ matrix.python-version }}-${{ matrix.runner }}.xml
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the lists and the data file
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: data
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install
+        run: make install-deps
+
+      - name: Run tests
+        run: make test-func
+        env:
+          PYTEST_ADDOPTS: "--junit-xml=${{ env.JUNIT_XML }}"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.JUNIT_XML }}
+          path: ${{ env.JUNIT_XML }}
+          if-no-files-found: ignore
+
+  # The rules of the organization wait for a check with this exact name. It always runs: they read a
+  # skipped check as a success.
+  test:
+    name: test
+    if: always()
+    needs: [static-python, build, test-python]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Require every job
+        run: '[ "$RESULTS" = "success success success" ]'
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
