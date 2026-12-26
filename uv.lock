@@ -1430,7 +1430,7 @@ dev = [
 requires-dist = [
     { name = "aiohttp", marker = "extra == 'dev'", specifier = "~=3.11" },
     { name = "babel", marker = "extra == 'dev'", specifier = "~=2.19" },
-    { name = "backports-zstd", marker = "python_full_version < '3.14'" },
+    { name = "backports-zstd", marker = "python_full_version < '3.14'", specifier = "~=1.0" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = "~=6.0" },
     { name = "pyright", marker = "extra == 'dev'", specifier = "~=1.1" },
     { name = "pytest", marker = "extra == 'dev'", specifier = "~=9.0" },
