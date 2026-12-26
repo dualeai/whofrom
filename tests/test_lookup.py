@@ -4,17 +4,21 @@ import threading
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import suppress
 from datetime import date
-from ipaddress import ip_address
+from ipaddress import IPv4Address, IPv6Address, ip_address
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
 
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 import whofrom
 from whofrom import Kind, Result, _lookup, lookup
 from whofrom._database import Database
+from whofrom._lookup import _PUBLIC_IPV4, _PUBLIC_IPV6
 
+PRIVATE = Result(kind=Kind.PRIVATE, provider=None, city=None, country=None)
 AWS = Result(kind=Kind.DATACENTER, provider="AWS", city="Seoul", country="KR")
 GOOGLE = Result(kind=Kind.DATACENTER, provider="Google", city=None, country="US")
 RELAY = Result(kind=Kind.RELAY, provider="iCloud Private Relay", city="London", country="GB")
@@ -51,6 +55,8 @@ class TestAnswers:
             "2001:4860:4860::8888",  # after the last IPv4 range, before the first IPv6 one
             "2a02:26f7:1::",
             "2c0f:ffff::1",  # after the last range
+            "192.0.0.9",  # public, inside a reserved range
+            "2001:1::3",
         ],
     )
     def test_a_public_address_in_no_range_gets_nothing(self, ip: str) -> None:
@@ -61,6 +67,24 @@ class TestAnswers:
 
     def test_the_date_of_the_data(self) -> None:
         assert whofrom.data_date() == date(2026, 11, 5)
+
+
+@pytest.mark.usefixtures("data")
+@pytest.mark.parametrize("family", [IPv4Address, IPv6Address])
+def test_python_and_whofrom_call_the_same_addresses_public(family: type[IPv4Address | IPv6Address]) -> None:
+    """A Python that fails here has another copy of the registries of IANA: if it is newer, copy its ranges."""
+    known = {IPv6Address("2001:1::3")}  # IANA made it public in 2024, and Python did in 3.16
+    edges = _PUBLIC_IPV4 if family is IPv4Address else _PUBLIC_IPV6
+    lists = vars(family._constants)  # noqa: SLF001 - no public name
+    networks = [*lists["_private_networks"], *lists["_private_networks_exceptions"], lists["_multicast_network"]]
+    around = {*edges, *(int(end) for network in networks for end in (network[0], network[-1]))}
+    last = 2 ** family(0).max_prefixlen - 1
+    for number in {each + step for each in around for step in (-1, 0, 1)}:
+        if 0 <= number <= last and (address := family(number)) not in known:
+            public = address.is_global and not address.is_multicast  # Python calls groups of machines global
+            if family is IPv6Address:
+                public = public and number >> 125 == 1  # and also what IANA has given to nobody
+            assert (lookup(address) != PRIVATE) == public, address
 
 
 @pytest.mark.usefixtures("cache")
@@ -91,7 +115,7 @@ class TestAnswers:
 )
 def test_an_address_that_is_not_public_needs_no_data(ip: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WHOFROM_OFFLINE", "1")  # and the cache is empty: reading the data would fail
-    assert lookup(ip) == Result(kind=Kind.PRIVATE, provider=None, city=None, country=None)
+    assert lookup(ip) == PRIVATE
 
 
 @pytest.mark.parametrize(
@@ -112,6 +136,67 @@ def test_an_address_that_is_not_public_needs_no_data(ip: str, monkeypatch: pytes
 def test_what_is_not_an_address_is_refused(ip: Any) -> None:
     with pytest.raises(ValueError, match="address"):
         lookup(ip)
+
+
+class Echo:
+    """A data file that answers with the number that it is asked for."""
+
+    def find(self, address: int) -> int:
+        return address
+
+
+ipv4 = st.builds(IPv4Address, st.integers(0, 2**32 - 1))
+groups = st.lists(st.sampled_from([0, 0, 1, 0x2001, 0xFFFF]) | st.integers(0, 0xFFFF), min_size=8, max_size=8)
+ipv6 = groups.map(lambda each: IPv6Address(b"".join(group.to_bytes(2) for group in each)))
+written = st.one_of(
+    ipv4.map(str),
+    ipv4.map(lambda address: f"::ffff:{address}"),
+    ipv6.map(str),
+    ipv6.map(lambda address: address.exploded),
+    ipv6.map(lambda address: str(address).upper()),
+)
+damaged = st.builds(
+    lambda text, at, cut, put: text[:at] + put + text[at + cut :],
+    written,
+    st.integers(0, 45),
+    st.integers(0, 2),
+    st.sampled_from([*"0123456789af.:% \0٣", "::", "::ffff:", "%en0"]),
+)
+
+
+@given(written | damaged | st.text(max_size=20))
+@example("1.2.3.04")  # macOS reads it
+@example("00001::1")
+@example("2a02::1%")
+@example("::ffff:1::2")  # an address once the prefix is cut off
+@example("::ffff:2a00:1:2:3:4:5:6:7")
+@example("::ffff:808:808")  # 8.8.8.8, as no system writes it
+@example("::102:304")  # reserved, but its number is that of a public IPv4 address
+@example("8.8.8.8\0")
+@example("\ud800.8.8.8")
+def test_an_address_is_read_as_python_reads_it(ip: str) -> None:
+    try:
+        expected = ip_address(ip)
+    except ValueError as error:
+        expected = error
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_lookup, "_open_database", Echo)
+        if isinstance(expected, ValueError):
+            with pytest.raises(ValueError, match="address") as refused:
+                lookup(ip)
+            assert str(refused.value) == str(expected)
+            assert refused.value.__context__ is None  # the error of the system must not show
+        else:
+            number = int(getattr(expected, "ipv4_mapped", None) or expected)
+            assert lookup(ip) == lookup(expected)
+            assert lookup(ip) in (number, PRIVATE)
+
+
+@pytest.mark.usefixtures("data")
+@pytest.mark.parametrize("ip", ["8.8.8.8", "::ffff:8.8.8.8", "2a02:26f7::1", "10.0.0.1"])
+def test_an_address_as_servers_log_it_takes_the_fast_way(ip: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delattr(_lookup, "ip_address")
+    assert lookup(ip)
 
 
 @pytest.mark.usefixtures("data")

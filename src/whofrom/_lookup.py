@@ -1,14 +1,55 @@
 """The public functions."""
 
 import threading
+from bisect import bisect_right
 from datetime import date
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from pathlib import Path
+from socket import AF_INET, AF_INET6, inet_ntop, inet_pton
 
 from whofrom._database import Database, Kind, Result
 from whofrom._download import ensure_file
 
 _PRIVATE = Result(kind=Kind.PRIVATE, provider=None, city=None, country=None)
+
+
+def _edges(*public: tuple[str, str]) -> tuple[int, ...]:
+    return tuple(int(ip_address(edge)) for pair in public for edge in pair)
+
+
+# What a machine on the public internet can have: from the first address of each pair up to the second one, which
+# is reserved again. From the registries of IANA, IPv4 of 2026-12-08 and IPv6 of 2025-10-09:
+# https://www.iana.org/assignments/iana-ipv4-special-registry/
+# https://www.iana.org/assignments/iana-ipv6-special-registry/
+# Where they say neither yes nor no, or have an exception, as Python does: 192.88.99.0/24 is public, and 64:ff9b::/96,
+# 2001::/32, 2001:10::/28 and 2002::/16 are not. The `ipaddress` module holds these ranges too, but it is much slower,
+# and each version of Python has its own copy.
+_PUBLIC_IPV4 = _edges(
+    ("1.0.0.0", "10.0.0.0"),
+    ("11.0.0.0", "100.64.0.0"),
+    ("100.128.0.0", "127.0.0.0"),
+    ("128.0.0.0", "169.254.0.0"),
+    ("169.255.0.0", "172.16.0.0"),
+    ("172.32.0.0", "192.0.0.0"),
+    ("192.0.0.9", "192.0.0.11"),
+    ("192.0.1.0", "192.0.2.0"),
+    ("192.0.3.0", "192.168.0.0"),
+    ("192.169.0.0", "198.18.0.0"),
+    ("198.20.0.0", "198.51.100.0"),
+    ("198.51.101.0", "203.0.113.0"),
+    ("203.0.114.0", "224.0.0.0"),
+)
+_PUBLIC_IPV6 = _edges(
+    ("2000::", "2001::"),
+    ("2001:1::1", "2001:1::4"),
+    ("2001:3::", "2001:4::"),
+    ("2001:4:112::", "2001:4:113::"),
+    ("2001:20::", "2001:40::"),
+    ("2001:200::", "2001:db8::"),
+    ("2001:db9::", "2002::"),
+    ("2003::", "3fff::"),
+    ("3fff:1000::", "4000::"),
+)
 
 _opening = threading.Lock()
 _database: Database | None = None
@@ -23,14 +64,30 @@ def _open_database() -> Database:
     return _database
 
 
-def _is_public(address: IPv4Address | IPv6Address) -> bool:
-    """Whether a machine on the public internet can have this address.
+def _public_number(ip: str) -> int | None:
+    """The number of an address, or None when it is not public. ValueError when it is not an address.
 
-    Python also calls global the addresses of a group (multicast), and IPv6 ones that nobody was given.
+    A server that listens on both families sees 8.8.8.8 as ::ffff:8.8.8.8: its number is that of 8.8.8.8.
     """
-    if isinstance(address, IPv6Address) and int(address) >> 125 != 1:  # 2000::/3, the only public part of IPv6
-        return False
-    return address.is_global and not address.is_multicast
+    if "." in ip:
+        family, text, edges = AF_INET, ip.removeprefix("::ffff:"), _PUBLIC_IPV4
+    else:
+        family, text, edges = AF_INET6, ip, _PUBLIC_IPV6
+    try:
+        packed = inet_pton(family, text)
+    except (OSError, ValueError):  # ValueError: a NUL, or a character that UTF-8 cannot hold
+        packed = b""
+    # The system reads an address much faster than `ip_address`, but some accept more: macOS takes 1.2.3.04. So its
+    # number counts only when it writes the same text back. `ip_address` reads all the rest, outside the `except`:
+    # its error is the one to show.
+    if packed and inet_ntop(family, packed) == text:
+        number = int.from_bytes(packed)
+    else:
+        address = ip_address(ip)
+        if isinstance(address, IPv6Address):
+            address = address.ipv4_mapped or address
+        number, edges = int(address), _PUBLIC_IPV4 if isinstance(address, IPv4Address) else _PUBLIC_IPV6
+    return number if bisect_right(edges, number) % 2 else None  # else after the end of a pair, or before them all
 
 
 def lookup(ip: str | IPv4Address | IPv6Address) -> Result | None:
@@ -43,12 +100,8 @@ def lookup(ip: str | IPv4Address | IPv6Address) -> Result | None:
         ValueError: `ip` is not an address.
         ConfigError, TransientError: the data file cannot be had, as `prefetch` says.
     """
-    address = ip_address(str(ip))  # as text: a number or bytes are not addresses here
-    if isinstance(address, IPv6Address):  # a server that listens on both families sees 8.8.8.8 as ::ffff:8.8.8.8
-        address = address.ipv4_mapped or address
-    if not _is_public(address):
-        return _PRIVATE
-    return _open_database().find(int(address))
+    number = _public_number(str(ip))  # as text: a number or bytes are not addresses here
+    return _PRIVATE if number is None else _open_database().find(number)
 
 
 def prefetch() -> Path:
