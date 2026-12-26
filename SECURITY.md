@@ -16,4 +16,4 @@ Report a security vulnerability through [GitHub Security Advisories](https://git
 
 ### Third-party dependencies
 
-Report a vulnerability in a dependency (for example `lmdb`) to that project.
+Report a vulnerability in a dependency (for example `backports.zstd`) to that project.

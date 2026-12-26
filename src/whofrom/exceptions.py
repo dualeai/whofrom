@@ -6,7 +6,8 @@ class WhofromError(Exception):
 
 
 class ConfigError(WhofromError):
-    """The same call fails again until something changes: a setting, a folder, or the installed version."""
+    """The same call fails again until something changes: a setting, a folder, a damaged data file, or
+    the installed version."""
 
 
 class TransientError(WhofromError):

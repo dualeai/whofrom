@@ -15,6 +15,7 @@ import pytest
 import whofrom
 from tests.github import API, ARCHIVE, LATEST, RELEASE, ROOT, SITE, GitHub, send_calls_to
 from whofrom import ConfigError, TransientError, WhofromError, _download, lookup, prefetch
+from whofrom._download import FILE
 
 
 @pytest.fixture
@@ -26,7 +27,7 @@ def released(github: GitHub, cache: Path, monkeypatch: pytest.MonkeyPatch) -> Gi
 
 def test_the_first_call_downloads_and_the_next_ones_do_not(released: GitHub, cache: Path, made_up_file: Path) -> None:
     path = prefetch()
-    assert path == cache / "v1.2.3" / "whofrom.lmdb"
+    assert path == cache / "v1.2.3" / FILE
     assert path.read_bytes() == made_up_file.read_bytes()
     assert released.asked == [RELEASE, ARCHIVE]
     assert prefetch() == path
@@ -34,7 +35,7 @@ def test_the_first_call_downloads_and_the_next_ones_do_not(released: GitHub, cac
     assert answer
     assert answer.provider == "Google"
     assert released.asked == [RELEASE, ARCHIVE]
-    assert {file.name for file in path.parent.iterdir()} == {"whofrom.lmdb", "whofrom.lmdb.lock"}
+    assert {file.name for file in path.parent.iterdir()} == {FILE, f"{FILE}.lock"}
 
 
 def test_lookup_downloads_when_nobody_called_prefetch(released: GitHub) -> None:
@@ -115,10 +116,10 @@ def test_the_logs_show_only_when_asked(
 
 
 def test_a_new_version_never_reads_the_data_of_an_old_one(released: GitHub, cache: Path) -> None:
-    old = cache / "v1.2.2" / "whofrom.lmdb"
+    old = cache / "v1.2.2" / FILE
     old.parent.mkdir(parents=True)
     old.write_bytes(b"old")
-    assert prefetch() == cache / "v1.2.3" / "whofrom.lmdb"
+    assert prefetch() == cache / "v1.2.3" / FILE
     assert old.read_bytes() == b"old"
 
 
@@ -168,10 +169,10 @@ def test_a_host_that_stops_answering_is_given_up(
 
 @pytest.mark.parametrize("digest", ["sha256:" + "0" * 64, None])
 def test_a_file_without_a_matching_digest_is_never_installed(released: GitHub, cache: Path, digest: str | None) -> None:
-    released.assets = [{"name": "whofrom.lmdb.zst", "digest": digest}]
+    released.assets = [{"name": _download.ARCHIVE, "digest": digest}]
     with pytest.raises(TransientError):
         prefetch()
-    assert {file.name for file in (cache / "v1.2.3").iterdir()} == {"whofrom.lmdb.lock"}
+    assert {file.name for file in (cache / "v1.2.3").iterdir()} == {f"{FILE}.lock"}
     released.assets = None  # the next call starts afresh
     assert prefetch().is_file()
 
@@ -213,7 +214,7 @@ def test_the_token_goes_to_the_api_of_github_and_nowhere_else(
 
 def test_offline_says_which_file_is_missing(released: GitHub, cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WHOFROM_OFFLINE", "1")
-    with pytest.raises(ConfigError, match=str(cache / "v1.2.3" / "whofrom.lmdb")):
+    with pytest.raises(ConfigError, match=str(cache / "v1.2.3" / FILE)):
         lookup("8.8.8.8")
     assert not released.requests
 
@@ -230,7 +231,7 @@ def read_only(tmp_path: Path) -> Iterator[Path]:
 def test_a_read_only_folder_that_has_the_file_works(
     released: GitHub, read_only: Path, made_up_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    path = read_only / "v1.2.3" / "whofrom.lmdb"
+    path = read_only / "v1.2.3" / FILE
     path.write_bytes(made_up_file.read_bytes())
     path.chmod(0o444)
     (read_only / "v1.2.3").chmod(0o555)
@@ -256,7 +257,7 @@ def test_a_disk_that_fills_up_leaves_nothing_behind(released: GitHub, cache: Pat
     program = """
 import resource
 from whofrom import ConfigError, prefetch
-resource.setrlimit(resource.RLIMIT_FSIZE, (8192, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+resource.setrlimit(resource.RLIMIT_FSIZE, (512, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
 try:
     prefetch()
 except ConfigError as error:
@@ -265,16 +266,16 @@ except ConfigError as error:
     ended = subprocess.run(released.program(program), cwd=ROOT, capture_output=True, text=True, check=True)
     assert "WHOFROM_CACHE_DIR" in ended.stdout
     assert ARCHIVE in released.asked
-    assert {file.name for file in (cache / "v1.2.3").iterdir()} == {"whofrom.lmdb.lock"}
+    assert {file.name for file in (cache / "v1.2.3").iterdir()} == {f"{FILE}.lock"}
 
 
 def test_what_a_killed_process_left_behind_changes_nothing(released: GitHub, cache: Path, made_up_file: Path) -> None:
     folder = cache / "v1.2.3"
     folder.mkdir(parents=True)
-    for name in ("whofrom.lmdb.lock", "whofrom.lmdb.part"):
+    for name in (f"{FILE}.lock", f"{FILE}.part"):
         (folder / name).write_bytes(b"left behind" * 1_000_000)
     assert prefetch().read_bytes() == made_up_file.read_bytes()
-    assert {file.name for file in folder.iterdir()} == {"whofrom.lmdb", "whofrom.lmdb.lock"}
+    assert {file.name for file in folder.iterdir()} == {FILE, f"{FILE}.lock"}
 
 
 def test_a_process_that_comes_during_the_download_waits_for_its_file(released: GitHub) -> None:
@@ -304,7 +305,7 @@ def test_a_process_forked_during_the_download_does_not_keep_the_lock(released: G
     try:
         prefetch()
         assert child.is_alive()
-        with (cache / "v1.2.3" / "whofrom.lmdb.lock").open("ab") as lock:
+        with (cache / "v1.2.3" / f"{FILE}.lock").open("ab") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # an error where another process would wait
     finally:
         end.set()

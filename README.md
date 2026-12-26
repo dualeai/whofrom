@@ -11,7 +11,7 @@ whofrom tells you where an IP address is and what is behind it: its city and cou
 ```python
 from whofrom import lookup
 
-# The first call downloads the data file from GitHub: about 275 MB on disk
+# The first call downloads the data file from GitHub: 12 MB, and 35 MB on disk
 answer = lookup("3.5.140.1")
 print(answer.kind)  # datacenter
 print(answer.provider)  # AWS
@@ -45,11 +45,9 @@ Most places come from [IP Geolocation by DB-IP](https://db-ip.com). A web page t
 uv add whofrom       # or: pip install whofrom
 ```
 
-- **Python:** 3.12, 3.13, 3.14.
+- **Python:** 3.12, 3.13, 3.14, 3.15.
 - **OS:** Linux or macOS, x64 or arm64. On Windows, use WSL2.
-- **Disk:** about 300 MB free.
-
-On Alpine Linux, `pip` compiles the `lmdb` package, so it needs a C compiler.
+- **Disk:** about 40 MB free.
 
 ## What an answer means
 
@@ -94,13 +92,25 @@ RUN python -c "import whofrom; whofrom.prefetch()"
 ENV WHOFROM_OFFLINE=1
 ```
 
-The image grows by about 275 MB. Set `WHOFROM_CACHE_DIR` in it: without it, the file goes to the home folder of the user who runs the build, and another user does not find it. Any user can read the file there, even on a read-only disk.
+The image grows by about 35 MB. Set `WHOFROM_CACHE_DIR` in it: without it, the file goes to the home folder of the user who runs the build, and another user does not find it. Any user can read the file there, even on a read-only disk.
 
 - **Where it goes.** One folder per version, in `~/.cache/whofrom` on Linux and `~/Library/Caches/whofrom` on macOS.
 - **Old versions.** whofrom never deletes the file of an old version. Delete its folder when no process uses it.
-- **Threads and processes.** Call `lookup()` from any thread. Call `prefetch()` before your application forks: a process that is forked during a download can hang or crash. Processes that start together download the file once, and share its memory.
+- **Threads and processes.** Call `lookup()` from any thread. Call `prefetch()` before your application forks: a process that is forked during a download can hang. Processes that start together download the file once, and share most of its memory.
 - **Async code.** `lookup()` is a plain function. Once the file is there, it reads it and never waits for the network.
 - **Many machines behind one address.** Without a token, GitHub accepts 60 calls an hour from one address, and each download makes one. Set `GITHUB_TOKEN` to raise the limit.
+
+`lookup()` keeps no answers: each call reads the file, which takes a few microseconds. If your application asks for the same addresses again and again, keep the answers yourself:
+
+```python
+from functools import lru_cache
+
+from whofrom import lookup
+
+cached_lookup = lru_cache(maxsize=10_000)(lookup)  # about 3 MB when it is full
+```
+
+The data does not change while a process runs, so an answer that you keep is the one that `lookup()` would give again.
 
 ## Updates
 
@@ -111,7 +121,7 @@ The Tor, VPN and cloud lists change from day to day. The places of DB-IP change 
 ## Security and privacy
 
 - **What leaves your machine.** For each new version, whofrom calls `api.github.com` and downloads one file from GitHub. It sends no address that you look up. When `GITHUB_TOKEN` is set, it goes to `api.github.com` only.
-- **What is checked.** The download must match the SHA-256 that GitHub gives for it.
+- **What is checked.** The download must match the SHA-256 that GitHub gives for it. `prefetch()` also reads the whole file on the disk, and refuses it when it is damaged.
 - **Where files come from.** The package and the archive of the data file have a [provenance attestation](https://docs.github.com/en/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds): check one with `gh attestation verify <file> --repo dualeai/whofrom`. Each release includes an SBOM (CycloneDX and SPDX) of the Python dependencies.
 
 To report a vulnerability, follow the [security policy](https://github.com/dualeai/whofrom/blob/main/SECURITY.md).
@@ -120,9 +130,9 @@ To report a vulnerability, follow the [security policy](https://github.com/duale
 
 | Function | Returns | Raises |
 |----------|---------|--------|
-| `lookup(ip)` | `Result`, or `None` when nothing is known. `ip` is a `str`, an `IPv4Address` or an `IPv6Address` | `ValueError`: `ip` is not an IP address, such as `8.8.8.8:443`. The errors of `prefetch()` when the data file is missing |
+| `lookup(ip)` | `Result`, or `None` when nothing is known. `ip` is a `str`, an `IPv4Address` or an `IPv6Address` | `ValueError`: `ip` is not an IP address, such as `8.8.8.8:443`. The errors of `prefetch()`, but not for all damage: only `prefetch()` reads the whole data file |
 | `prefetch()` | The `Path` of the data file, downloaded if this machine does not have it yet | `ConfigError`, `TransientError` |
-| `data_date()` | The `date` on which the data was gathered | The errors of `prefetch()` |
+| `data_date()` | The `date` on which the data was gathered | The same errors of `prefetch()` as `lookup()` |
 
 A `Result` has four fields, each `None` when it is not known: `kind` (a `Kind`), `provider`, `city`, and `country` (the two letters of [ISO 3166-1](https://www.iso.org/iso-3166-country-codes.html), or `XK` for Kosovo). A `Kind` is also a string, so it equals `"vpn"`. New kinds can come in a later version.
 
@@ -130,7 +140,7 @@ Both errors are a `WhofromError`:
 
 | Error | It means |
 |-------|----------|
-| `ConfigError` | The same call fails again until something changes: a setting, a folder, or the installed version |
+| `ConfigError` | The same call fails again until something changes: a setting, a folder, a damaged data file, or the installed version |
 | `TransientError` | The same call can succeed later: the network, the limit of GitHub, or a version published a few minutes ago |
 
 ## Configuration

@@ -25,7 +25,7 @@ from whofrom.exceptions import ConfigError, TransientError
 
 logger = logging.getLogger(__name__)
 
-FILE = "whofrom.lmdb"
+FILE = "whofrom.bin"
 ARCHIVE = f"{FILE}.zst"
 
 _RELEASES_API = "https://api.github.com/repos/dualeai/whofrom/releases"
@@ -66,7 +66,7 @@ def ensure_file() -> Path:
                 fcntl.flock(lock, fcntl.LOCK_UN)
     except OSError as error:
         raise ConfigError(
-            f"Cannot keep the data file in {folder}: {error}. It needs about 300 MB. "
+            f"Cannot keep the data file in {folder}: {error}. It needs about 40 MB. "
             "WHOFROM_CACHE_DIR chooses another folder."
         ) from error
     return path

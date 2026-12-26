@@ -15,13 +15,16 @@ from pathlib import Path
 from threading import Thread
 from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener, install_opener
 
+from whofrom import _download
+
 API = "api.github.com"
 SITE = "github.com"
 
 # https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name
 RELEASE = "https://api.github.com/repos/dualeai/whofrom/releases/tags/v1.2.3"
 LATEST = "https://api.github.com/repos/dualeai/whofrom/releases/latest"
-ARCHIVE = "https://github.com/dualeai/whofrom/releases/download/v1.2.3/whofrom.lmdb.zst"
+ARCHIVE = "https://github.com/dualeai/whofrom/releases/download/v1.2.3/whofrom.bin.zst"
+"""The only place, with FILE of whofrom._download, that writes the name: users download it from there."""
 
 
 def send_calls_to(port: int) -> None:
@@ -80,7 +83,7 @@ def github_on_this_machine(archive: bytes) -> Iterator[GitHub]:
             if host == API:
                 status = github.release_statuses.pop(0) if github.release_statuses else 200
                 digest = "sha256:" + hashlib.sha256(github.archive).hexdigest()
-                assets = github.assets or [{"name": "whofrom.lmdb.zst", "digest": digest}]
+                assets = github.assets or [{"name": _download.ARCHIVE, "digest": digest}]
                 body = github.release_body or json.dumps({"tag_name": "v1.2.3", "assets": assets}).encode()
                 location = github.moved_to if status == 301 else None
             else:

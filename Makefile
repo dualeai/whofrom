@@ -47,7 +47,7 @@ download:
 	rm -rf downloads
 	uv run python scripts/build_database.py download downloads
 
-# Build build/whofrom.lmdb and build/sources.json from downloads/.
+# Build build/whofrom.bin and build/sources.json from downloads/.
 # The folder build/ exists after the first run: without this line, make would call it up to date.
 .PHONY: build
 build:
