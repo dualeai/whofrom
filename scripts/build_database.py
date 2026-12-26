@@ -465,9 +465,9 @@ def write(path: Path, day: str, lists: Iterable[Piece], places: Iterable[Piece])
     return count
 
 
-async def build(folder: Path, output: Path) -> None:
+def build(folder: Path, output: Path) -> None:
     """Write whofrom.lmdb and sources.json from a download folder."""
-    lists = await asyncio.gather(*(asyncio.to_thread(networks_of, source, folder) for source in SOURCES))
+    lists = [networks_of(source, folder) for source in SOURCES]
     [places_path] = folder.glob(DBIP_FILE.format(month="*"))
     day = (folder / DAY_FILE).read_text()
     output.mkdir(parents=True, exist_ok=True)
@@ -494,7 +494,7 @@ def main() -> None:
     if arguments.command == "download":
         asyncio.run(download(arguments.folder))
     else:
-        asyncio.run(build(arguments.folder, arguments.output))
+        build(arguments.folder, arguments.output)
 
 
 if __name__ == "__main__":

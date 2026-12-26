@@ -3,10 +3,11 @@
 One list for each way of reading: test_data.py asks for every list of the day.
 """
 
-import asyncio
 import gzip
 import json
-from collections.abc import AsyncIterator
+import signal
+import sys
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -114,8 +115,8 @@ def datacenter(provider: str | None, city: str | None, country: str | None) -> R
     return Result(kind=Kind.DATACENTER, provider=provider, city=city, country=country)
 
 
-async def test_each_way_of_reading_a_list_reaches_the_answers(lists: Path, tmp_path: Path) -> None:
-    await build.build(lists, tmp_path / "build")
+def test_each_way_of_reading_a_list_reaches_the_answers(lists: Path, tmp_path: Path) -> None:
+    build.build(lists, tmp_path / "build")
     mullvad = Result(kind=Kind.VPN, provider="Mullvad", city="Tirana", country="AL")
     unnamed_vpn = Result(kind=Kind.VPN, provider=None, city=None, country=None)
     expected = {
@@ -153,7 +154,7 @@ async def test_each_way_of_reading_a_list_reaches_the_answers(lists: Path, tmp_p
         assert data_date() == date(2026, 12, 3)
 
 
-async def test_a_country_becomes_its_iso_code(lists: Path, tmp_path: Path) -> None:
+def test_a_country_becomes_its_iso_code(lists: Path, tmp_path: Path) -> None:
     expected = {
         "FR": "FR",
         "fr": "FR",  # Mullvad
@@ -168,46 +169,60 @@ async def test_a_country_becomes_its_iso_code(lists: Path, tmp_path: Path) -> No
     }
     rows = "".join(f"5.0.{at}.0,5.0.{at}.255,EU,{written},,,0,0\n" for at, written in enumerate(expected))
     (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
-    await build.build(lists, tmp_path / "build")
+    build.build(lists, tmp_path / "build")
     with installed(tmp_path / "build" / "whofrom.lmdb", tmp_path / "cache"):
         answers = [lookup(f"5.0.{at}.1") for at in range(len(expected))]
     assert [answer and answer.country for answer in answers] == list(expected.values())
 
 
-async def test_tor_wins_then_relay_then_vpn_then_datacenter(lists: Path, tmp_path: Path) -> None:
+def test_tor_wins_then_relay_then_vpn_then_datacenter(lists: Path, tmp_path: Path) -> None:
     """The order that the README gives. Each network lies in the one of the next list."""
-    await build.build(lists, tmp_path / "build")  # the build below replaces its data
+    build.build(lists, tmp_path / "build")  # the build below replaces its data
     (lists / "tor.txt").write_text("45.142.26.1\n")
     (lists / "icloud-private-relay.csv").write_text("45.142.26.0/30,GB,GB-EN,London,\n")
     # Mullvad has 45.142.26.0/24
     (lists / "aws.json").write_text('{"prefixes": [{"ip_prefix": "45.142.24.0/22"}], "ipv6_prefixes": []}')
-    await build.build(lists, tmp_path / "build")
+    build.build(lists, tmp_path / "build")
     with installed(tmp_path / "build" / "whofrom.lmdb", tmp_path / "cache"):
         answers = [lookup(ip) for ip in ("45.142.26.1", "45.142.26.2", "45.142.26.99", "45.142.24.1")]
     assert [answer and answer.kind for answer in answers] == ["tor", "relay", "vpn", "datacenter"]
 
 
-async def test_the_summary_counts_what_each_list_held(lists: Path, tmp_path: Path) -> None:
-    await build.build(lists, tmp_path / "build")
+def test_the_summary_counts_what_each_list_held(lists: Path, tmp_path: Path) -> None:
+    build.build(lists, tmp_path / "build")
     summary = json.loads((tmp_path / "build" / "sources.json").read_text())
     assert (summary["date"], summary["dbip_month"]) == ("2026-12-03", "2026-12")
     assert summary["networks"]["aws.json"] == 3
 
 
-async def test_two_districts_of_a_city_become_one_range(lists: Path, tmp_path: Path) -> None:
+def test_two_districts_of_a_city_become_one_range(lists: Path, tmp_path: Path) -> None:
     """With a range for each district, the file would weigh 12 % more."""
     rows = "5.39.0.0,5.39.0.255,EU,FR,,Roubaix (Centre),0,0\n5.39.1.0,5.39.1.255,EU,FR,,Roubaix (Nord),0,0\n"
     (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
-    await build.build(lists, tmp_path / "build")
+    build.build(lists, tmp_path / "build")
     assert json.loads((tmp_path / "build" / "sources.json").read_text())["places"] == 1
 
 
-async def test_a_place_out_of_order_stops_the_build(lists: Path, tmp_path: Path) -> None:
+def test_a_place_out_of_order_stops_the_build(lists: Path, tmp_path: Path) -> None:
     rows = "5.39.1.0,5.39.1.255,EU,FR,,Roubaix,0,0\n5.39.0.0,5.39.0.255,EU,FR,,Lille,0,0\n"
     (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
     with pytest.raises(ValueError, match="places are out of order"):
-        await build.build(lists, tmp_path / "build")
+        build.build(lists, tmp_path / "build")
     assert not (tmp_path / "build" / "sources.json").exists()
+
+
+def test_ctrl_c_stops_the_build_at_once(lists: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write = build.write
+
+    def interrupted(path: Path, day: str, lists: Iterable[build.Piece], places: Iterable[build.Piece]) -> int:
+        signal.raise_signal(signal.SIGINT)
+        return write(path, day, lists, places)
+
+    monkeypatch.setattr(build, "write", interrupted)
+    monkeypatch.setattr(sys, "argv", ["build_database.py", "build", str(lists), str(tmp_path / "build")])
+    with pytest.raises(KeyboardInterrupt):
+        build.main()
+    assert not list((tmp_path / "build").iterdir())
 
 
 WEB_PAGE = "<!doctype html><title>Sign in</title>"
@@ -223,28 +238,28 @@ WEB_PAGE = "<!doctype html><title>Sign in</title>"
         ("mullvad.json", "[]", "mullvad.json: 0 networks"),
     ],
 )
-async def test_a_list_that_is_not_the_one_we_know_stops_the_build(
+def test_a_list_that_is_not_the_one_we_know_stops_the_build(
     lists: Path, tmp_path: Path, name: str, content: str, reason: str
 ) -> None:
     (lists / name).write_text(content)
     with pytest.raises(Exception, match=reason):
-        await build.build(lists, tmp_path / "build")
+        build.build(lists, tmp_path / "build")
     assert not (tmp_path / "build").exists()
 
 
-async def test_a_list_with_too_few_networks_stops_the_build(
+def test_a_list_with_too_few_networks_stops_the_build(
     lists: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     [tor] = [source for source in build.SOURCES if source.file == "tor.txt"]
     monkeypatch.setattr(build, "SOURCES", [replace(tor, at_least=3)])
     with pytest.raises(ValueError, match=r"tor\.txt: 2 networks"):
-        await build.build(lists, tmp_path / "build")
+        build.build(lists, tmp_path / "build")
 
 
-async def test_too_few_places_stop_the_build(lists: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_too_few_places_stop_the_build(lists: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(build, "PLACES_AT_LEAST", 100)
     with pytest.raises(ValueError, match="DB-IP"):
-        await build.build(lists, tmp_path / "build")
+        build.build(lists, tmp_path / "build")
     assert not (tmp_path / "build" / "sources.json").exists()
 
 
@@ -278,7 +293,7 @@ def test_the_first_list_wins_then_its_narrowest_network(
         patch.setattr(build, "SOURCES", sources)
         patch.setattr(build, "IPTOASN", {"table.tsv.gz": ""})
         patch.setattr(build, "PLACES_AT_LEAST", 1)
-        asyncio.run(build.build(folder, folder / "build"))
+        build.build(folder, folder / "build")
         with installed(folder / "build" / "whofrom.lmdb", folder / "cache"):
             answers = [lookup(f"1.0.0.{address}") for address in range(64)]
 
