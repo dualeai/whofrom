@@ -102,6 +102,18 @@ The image grows by about 275 MB. Set `WHOFROM_CACHE_DIR` in it: without it, the 
 - **Async code.** `lookup()` is a plain function. Once the file is there, it reads it and never waits for the network.
 - **Many machines behind one address.** Without a token, GitHub accepts 60 calls an hour from one address, and each download makes one. Set `GITHUB_TOKEN` to raise the limit.
 
+`lookup()` keeps no answers: each call reads the file, which takes a few microseconds. If your application asks for the same addresses again and again, keep the answers yourself:
+
+```python
+from functools import lru_cache
+
+from whofrom import lookup
+
+cached_lookup = lru_cache(maxsize=10_000)(lookup)  # about 3 MB when it is full
+```
+
+The data does not change while a process runs, so an answer that you keep is the one that `lookup()` would give again.
+
 ## Updates
 
 A new version comes out almost every day with the data of the day. The data is as old as the version that you installed, so upgrade to refresh it. Pin the version, and let a tool such as Dependabot or Renovate upgrade it for you: without a pin, a cached Docker layer keeps the old data.
