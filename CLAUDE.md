@@ -48,13 +48,17 @@ A wrong place or a missing range is fixed at its source, never by hand in our fi
 
 ## Releases
 
-`main` holds only what may be released: `release.yml` publishes a new version from it every day.
+Work goes on `develop`. `main` holds only what may be released: each daily run of `release.yml` ships all of it as a patch version. For new code, publish a GitHub release `vX.Y.0` from `main` by hand.
+
+Until the TODO in `release.yml` closes, the daily runs stop before they publish anything, and each version is published by hand.
+
+GitHub tells the last person who changed the `cron` line when a daily run fails. If PyPI already has the new version, run the failed jobs again: until its data file is on GitHub, that version cannot answer. If not, users keep the version before it.
 
 To undo a bad version:
 
 1. Disable the daily run: `gh workflow disable release.yml`.
 2. Yank the version on PyPI: new installs then take the version before it, and people who pinned it keep it.
-3. Fix the cause on `main`, then run `gh workflow enable release.yml` and `gh workflow run release.yml`.
+3. Fix the cause on `main`, run `gh workflow enable release.yml`, then publish the next version by hand.
 
 Never delete the GitHub release of a published version: its users download their data file from it.
 

@@ -23,7 +23,7 @@ permissions: {}
 
 jobs:
   # ==========================================================================
-  # Data File - Everything that can fail on bad data comes before the version exists
+  # Data File - Everything that can fail on bad data comes before anything is published
   # ==========================================================================
 
   data:
@@ -97,10 +97,6 @@ jobs:
           else
             last=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --paginate --jq '.[].ref' \
               | sed -nE 's|^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' | sort -V | tail -1)
-            if [ -z "$last" ]; then
-              echo "::error::There is no version yet: publish the first release by hand"
-              exit 1
-            fi
             tag="${last%.*}.$((${last##*.} + 1))"
             gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --generate-notes \
               --notes "Daily update of the data."
@@ -165,7 +161,7 @@ jobs:
           uv run twine check dist/*
 
       - name: Generate SBOM (CycloneDX)
-        run: uv export --format cyclonedx1.5 --no-dev --no-emit-project --output-file sbom.cyclonedx.json
+        run: uv export --format cyclonedx1.5 --no-emit-project --output-file sbom.cyclonedx.json
 
       - name: Install CycloneDX CLI
         run: |
@@ -391,31 +387,6 @@ jobs:
     steps:
       # GitHub turns the schedule of a public repository off after 60 days without activity
       - run: gh workflow enable release.yml
-        env:
-          GH_REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  alert:
-    name: Alert
-    # A job that runs out of time counts as cancelled, not as failed
-    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
-    needs: [data, version, python-package, publish-testpypi, publish-pypi, upload-release, check, keep-schedule]
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
-    permissions:
-      issues: write
-    steps:
-      # GitHub tells nobody that a scheduled run failed. One issue stays open while the releases fail.
-      - name: Open an issue, or comment on the open one
-        run: |
-          title="The release fails"
-          body="This run failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. If PyPI already has the new version, run the failed jobs again: until its data file is on GitHub, that version cannot answer. If not, users keep the last version. Close this issue once a release passes."
-          number=$(gh issue list --state open --limit 200 --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --body "$body"
-          else
-            gh issue create --title "$title" --body "$body"
-          fi
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
