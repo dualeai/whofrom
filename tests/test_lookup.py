@@ -1,12 +1,9 @@
 """What `lookup` answers, on a small made-up data file."""
 
-import threading
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from contextlib import suppress
+from concurrent.futures import ProcessPoolExecutor
 from datetime import date
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from multiprocessing import get_context
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,14 +11,11 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 import whofrom
+from tests.conftest import AWS, GOOGLE, PARIS, RELAY, TOR, VPN, ZURICH
 from whofrom import Kind, Result, _lookup, lookup
-from whofrom._database import Database
 from whofrom._lookup import _PUBLIC_IPV4, _PUBLIC_IPV6
 
 PRIVATE = Result(kind=Kind.PRIVATE, provider=None, city=None, country=None)
-AWS = Result(kind=Kind.DATACENTER, provider="AWS", city="Seoul", country="KR")
-GOOGLE = Result(kind=Kind.DATACENTER, provider="Google", city=None, country="US")
-RELAY = Result(kind=Kind.RELAY, provider="iCloud Private Relay", city="London", country="GB")
 
 
 @pytest.mark.usefixtures("data")
@@ -29,14 +23,14 @@ class TestAnswers:
     @pytest.mark.parametrize(
         ("ip", "expected"),
         [
-            ("3.5.140.0", AWS),  # first address of the range, which has another place outside the lists
+            ("3.5.140.0", AWS),  # first address of the range
             ("3.5.141.7", AWS),
             ("3.5.143.255", AWS),  # last address of the range
-            ("5.1.0.200", Result(kind=None, provider=None, city="Paris", country="FR")),
-            ("5.1.1.1", Result(kind=Kind.VPN, provider=None, city=None, country=None)),
+            ("5.1.0.200", PARIS),
+            ("5.1.1.1", VPN),
             ("8.8.8.8", GOOGLE),
-            ("9.9.9.9", Result(kind=Kind.TOR, provider=None, city="Zürich", country="CH")),
-            ("9.9.9.10", Result(kind=None, provider=None, city="Zürich", country="CH")),  # beside it
+            ("9.9.9.9", TOR),
+            ("9.9.9.10", ZURICH),  # beside it
             ("2a02:26f7:0:1::1", RELAY),
         ],
     )
@@ -197,23 +191,6 @@ def test_an_address_is_read_as_python_reads_it(ip: str) -> None:
 def test_an_address_as_servers_log_it_takes_the_fast_way(ip: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delattr(_lookup, "ip_address")
     assert lookup(ip)
-
-
-@pytest.mark.usefixtures("data")
-def test_threads_that_start_together_open_the_file_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    openings: list[Path] = []
-    company = threading.Barrier(2)
-
-    def open_and_wait(path: Path) -> Database:
-        openings.append(path)
-        with suppress(threading.BrokenBarrierError):
-            company.wait(0.5)  # the other thread must not come here, so this wait runs out
-        return Database(path)
-
-    monkeypatch.setattr(_lookup, "Database", open_and_wait)
-    with ThreadPoolExecutor(2) as pool:
-        assert list(pool.map(lookup, ["8.8.8.8", "8.8.8.8"])) == [GOOGLE, GOOGLE]
-    assert len(openings) == 1
 
 
 @pytest.mark.usefixtures("data")

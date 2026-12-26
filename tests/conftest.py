@@ -3,38 +3,53 @@
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date
+from ipaddress import ip_address
 from pathlib import Path
 
 import pytest
-from build_database import cut_overlaps, network_range, write
 
 import whofrom
 from tests.github import GitHub, github_on_this_machine
-from whofrom import _download, _lookup
+from whofrom import Kind, Result, _download, _lookup
+from whofrom._database import write
+from whofrom._download import FILE
 
 if sys.version_info >= (3, 14):
     from compression import zstd
 else:
     from backports import zstd
 
-LISTS = [
-    network_range("3.5.140.0/22", "datacenter\tAWS\tKRSeoul"),
-    network_range("5.1.1.0/24", "vpn\t\t"),
-    network_range("8.8.8.0/24", "datacenter\tGoogle\tUS"),
-    network_range("9.9.9.9/32", "tor\t\t"),
-    network_range("2a02:26f7::/48", "relay\tiCloud Private Relay\tGBLondon"),
-]
-PLACES = [
-    network_range("3.5.140.0/24", "USAshburn"),
-    network_range("5.1.0.0/24", "FRParis"),
-    network_range("9.9.9.0/24", "CHZürich"),
-]
+AWS = Result(kind=Kind.DATACENTER, provider="AWS", city="Seoul", country="KR")
+GOOGLE = Result(kind=Kind.DATACENTER, provider="Google", city=None, country="US")
+PARIS = Result(kind=None, provider=None, city="Paris", country="FR")
+RELAY = Result(kind=Kind.RELAY, provider="iCloud Private Relay", city="London", country="GB")
+TOR = Result(kind=Kind.TOR, provider=None, city="Zürich", country="CH")
+VPN = Result(kind=Kind.VPN, provider=None, city=None, country=None)
+ZURICH = Result(kind=None, provider=None, city="Zürich", country="CH")
+RANGES = {
+    "0.0.0.0": None,
+    "3.5.140.0": AWS,
+    "3.5.144.0": None,
+    "5.1.0.0": PARIS,
+    "5.1.1.0": VPN,
+    "5.1.2.0": None,
+    "8.8.8.0": GOOGLE,
+    "8.8.9.0": None,
+    "9.9.9.0": ZURICH,
+    "9.9.9.9": TOR,
+    "9.9.9.10": ZURICH,
+    "9.9.10.0": None,
+    "2a02:26f7::": RELAY,
+    "2a02:26f7:1::": None,
+}
+"""The first address of each range of the made-up data file."""
 
 
 @pytest.fixture(scope="session")
 def made_up_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    path = tmp_path_factory.mktemp("made-up") / "whofrom.lmdb"
-    write(path, "2026-11-05", cut_overlaps([LISTS]), cut_overlaps([PLACES]))
+    path = tmp_path_factory.mktemp("made-up") / FILE
+    write(path, date(2026, 11, 5), [(int(ip_address(first)), answer) for first, answer in RANGES.items()])
     return path
 
 
@@ -54,7 +69,7 @@ def installed(data_file: Path, cache: Path) -> Iterator[None]:
     """A process that has not opened anything yet, on a machine whose cache holds this data file. No network."""
     folder = cache / f"v{whofrom.__version__}"
     folder.mkdir(parents=True)
-    (folder / "whofrom.lmdb").symlink_to(data_file)
+    (folder / FILE).symlink_to(data_file)
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("WHOFROM_CACHE_DIR", str(cache))
         patch.setenv("WHOFROM_OFFLINE", "1")

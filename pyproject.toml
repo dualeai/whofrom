@@ -44,7 +44,6 @@ classifiers = [
 ]
 dependencies = [
     "backports.zstd ; python_version<'3.14'",  # PEP-784 backport for zstd decompression
-    "lmdb~=3.0",  # The data file
 ]
 
 [project.optional-dependencies]

@@ -64,14 +64,14 @@ jobs:
         run: make test-func
 
       - name: Compress
-        run: zstd -19 -T0 build/whofrom.lmdb -o build/whofrom.lmdb.zst
+        run: zstd -19 -T0 build/whofrom.bin -o build/whofrom.bin.zst
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: data
           path: |
-            build/whofrom.lmdb.zst
+            build/whofrom.bin.zst
             build/sources.json
           compression-level: 0
           retention-days: 7
@@ -305,7 +305,7 @@ jobs:
       - name: Attest build provenance (data file)
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: release/whofrom.lmdb.zst
+          subject-path: release/whofrom.bin.zst
 
       - name: Upload to GitHub release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6

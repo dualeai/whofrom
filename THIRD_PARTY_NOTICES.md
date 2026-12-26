@@ -2,7 +2,7 @@
 
 whofrom is a program and a data file.
 
-The code is [Apache-2.0](LICENSE). The data file, `whofrom.lmdb`, is attached to each [release](https://github.com/dualeai/whofrom/releases). It is built from the lists below, and each part of it keeps the licence of its source. When you pass the file on, pass these notices on with it.
+The code is [Apache-2.0](LICENSE). The data file, `whofrom.bin`, is attached, compressed, to each [release](https://github.com/dualeai/whofrom/releases). It is built from the lists below, and each part of it keeps the licence of its source. When you pass the file on, pass these notices on with it.
 
 Names belong to their owners. None of them endorses whofrom.
 

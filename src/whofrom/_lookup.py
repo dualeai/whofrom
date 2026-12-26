@@ -1,6 +1,5 @@
 """The public functions."""
 
-import threading
 from bisect import bisect_right
 from datetime import date
 from ipaddress import IPv4Address, IPv6Address, ip_address
@@ -9,6 +8,7 @@ from socket import AF_INET, AF_INET6, inet_ntop, inet_pton
 
 from whofrom._database import Database, Kind, Result
 from whofrom._download import ensure_file
+from whofrom.exceptions import ConfigError
 
 _PRIVATE = Result(kind=Kind.PRIVATE, provider=None, city=None, country=None)
 
@@ -51,17 +51,15 @@ _PUBLIC_IPV6 = _edges(
     ("3fff:1000::", "4000::"),
 )
 
-_opening = threading.Lock()
 _database: Database | None = None
 
 
 def _open_database() -> Database:
-    global _database  # noqa: PLW0603 - one handle per process: LMDB refuses to open a file twice
-    if _database is None:
-        with _opening:
-            if _database is None:
-                _database = Database(ensure_file())
-    return _database
+    global _database  # noqa: PLW0603 - one open file per process
+    database = _database
+    if database is None:  # two threads can both come here: the last one stays
+        database = _database = Database(ensure_file())
+    return database
 
 
 def _public_number(ip: str) -> int | None:
@@ -98,27 +96,33 @@ def lookup(ip: str | IPv4Address | IPv6Address) -> Result | None:
 
     Raises:
         ValueError: `ip` is not an address.
-        ConfigError, TransientError: the data file cannot be had, as `prefetch` says.
+        ConfigError, TransientError: the data file cannot be had, as `prefetch` says. Only `prefetch` finds all
+            damage: a lookup does not read the whole file.
     """
     number = _public_number(str(ip))  # as text: a number or bytes are not addresses here
     return _PRIVATE if number is None else _open_database().find(number)
 
 
 def prefetch() -> Path:
-    """Download the data file of this version if this machine does not have it yet, open it, and return its path.
+    """Download the data file of this version if this machine does not have it yet, check it, and return its path.
 
     Call it when a server starts or while an image is built, so that no lookup waits for the download, and
     before the application forks: a process forked while the file is downloaded or opened can hang.
 
     Raises:
-        ConfigError: WHOFROM_OFFLINE=1 and the file is missing, the cache folder cannot hold it, GitHub
-            refuses GITHUB_TOKEN, or it has no such release.
+        ConfigError: WHOFROM_OFFLINE=1 and the file is missing, the cache folder cannot hold it, the file is
+            damaged, GitHub refuses GITHUB_TOKEN, or it has no such release.
         TransientError: the network failed, GitHub's limit is reached, or the release is still being published.
     """
-    _open_database()
+    global _database  # noqa: PLW0603 - as above
+    try:
+        _open_database().verify()
+    except ConfigError:
+        _database = None  # the next call opens the file that replaces it
+        raise
     return ensure_file()
 
 
 def data_date() -> date:
-    """The day the data of this version was gathered. Raises as `prefetch` does."""
+    """The day the data of this version was gathered. Raises as `lookup` does."""
     return _open_database().date()

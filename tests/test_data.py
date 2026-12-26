@@ -20,10 +20,11 @@ import pytest
 
 from tests.conftest import installed
 from whofrom import Kind, lookup
+from whofrom._download import FILE
 
 ROOT = Path(__file__).parent.parent
 LISTS = ROOT / "downloads"
-DATA_FILE = ROOT / "build" / "whofrom.lmdb"
+DATA_FILE = ROOT / "build" / FILE
 
 ORDER = [Kind.TOR, Kind.RELAY, Kind.VPN, Kind.DATACENTER]
 """The README: an address that several lists hold gets the first of these kinds."""

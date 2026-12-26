@@ -6,6 +6,7 @@ import sys
 import pytest
 
 from whofrom import ConfigError, prefetch
+from whofrom._download import FILE
 
 
 @pytest.mark.parametrize(
@@ -29,5 +30,5 @@ def test_the_cache_folder(
     for name, value in {"HOME": "/home/ana", "WHOFROM_OFFLINE": "1", **environment}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(sys, "platform", platform)
-    with pytest.raises(ConfigError, match=rf" {re.escape(expected)}/v[^/]+/whofrom\.lmdb does not exist"):
+    with pytest.raises(ConfigError, match=rf" {re.escape(expected)}/v[^/]+/{re.escape(FILE)} does not exist"):
         prefetch()

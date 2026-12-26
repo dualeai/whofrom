@@ -24,6 +24,8 @@ from tenacity import wait_none
 
 from tests.conftest import installed
 from whofrom import Kind, Result, data_date, lookup
+from whofrom._database import Row
+from whofrom._download import FILE
 
 # =============================================================================
 # From the lists to the data file
@@ -141,15 +143,15 @@ def test_each_way_of_reading_a_list_reaches_the_answers(lists: Path, tmp_path: P
         "168.144.228.1": datacenter("DigitalOcean", "North Bergen", "US"),
         "43.224.33.1": datacenter("Vultr", "Shinagawa-ku", "JP"),
         # One range of a list, two places: each part has its own
-        "5.39.1.1": datacenter(None, "Roubaix", "FR"),
-        "5.39.100.1": datacenter(None, "Frankfurt", "DE"),
+        "5.39.63.255": datacenter(None, "Roubaix", "FR"),
+        "5.39.64.0": datacenter(None, "Frankfurt", "DE"),
         "2001:41d0::1": datacenter(None, None, None),
         "5.39.200.1": Result(kind=None, provider=None, city="Frankfurt", country="DE"),
         "193.0.6.139": Result(kind=None, provider=None, city=None, country="NL"),
         "8.8.4.4": None,  # its network is in no list
         "93.90.17.1": None,  # X4BNet leaves its network out
     }
-    with installed(tmp_path / "build" / "whofrom.lmdb", tmp_path / "cache"):
+    with installed(tmp_path / "build" / FILE, tmp_path / "cache"):
         assert {ip: lookup(ip) for ip in expected} == expected
         assert data_date() == date(2026, 12, 3)
 
@@ -170,7 +172,7 @@ def test_a_country_becomes_its_iso_code(lists: Path, tmp_path: Path) -> None:
     rows = "".join(f"5.0.{at}.0,5.0.{at}.255,EU,{written},,,0,0\n" for at, written in enumerate(expected))
     (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
     build.build(lists, tmp_path / "build")
-    with installed(tmp_path / "build" / "whofrom.lmdb", tmp_path / "cache"):
+    with installed(tmp_path / "build" / FILE, tmp_path / "cache"):
         answers = [lookup(f"5.0.{at}.1") for at in range(len(expected))]
     assert [answer and answer.country for answer in answers] == list(expected.values())
 
@@ -183,7 +185,7 @@ def test_tor_wins_then_relay_then_vpn_then_datacenter(lists: Path, tmp_path: Pat
     # Mullvad has 45.142.26.0/24
     (lists / "aws.json").write_text('{"prefixes": [{"ip_prefix": "45.142.24.0/22"}], "ipv6_prefixes": []}')
     build.build(lists, tmp_path / "build")
-    with installed(tmp_path / "build" / "whofrom.lmdb", tmp_path / "cache"):
+    with installed(tmp_path / "build" / FILE, tmp_path / "cache"):
         answers = [lookup(ip) for ip in ("45.142.26.1", "45.142.26.2", "45.142.26.99", "45.142.24.1")]
     assert [answer and answer.kind for answer in answers] == ["tor", "relay", "vpn", "datacenter"]
 
@@ -194,7 +196,7 @@ def test_white_space_in_the_name_of_a_city_becomes_one_space(lists: Path, tmp_pa
     rows = '5.39.0.0,5.39.0.255,EU,FR,,"La \t Rochelle",0,0\n'
     (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
     build.build(lists, tmp_path / "build")
-    with installed(tmp_path / "build" / "whofrom.lmdb", tmp_path / "cache"):
+    with installed(tmp_path / "build" / FILE, tmp_path / "cache"):
         answers = [lookup(ip) for ip in ("172.224.226.1", "5.39.0.1")]
     assert [answer and answer.city for answer in answers] == ["Milton Keynes", "La Rochelle"]
 
@@ -211,7 +213,7 @@ fe80::,ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,ZZ,ZZ,,,0,0
 """
     (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
     build.build(lists, tmp_path / "build")
-    with installed(tmp_path / "build" / "whofrom.lmdb", tmp_path / "cache"):
+    with installed(tmp_path / "build" / FILE, tmp_path / "cache"):
         answers = [lookup(ip) for ip in ("1.1.1.1", "223.255.255.255", "2a00::1")]
     assert [answer and answer.city for answer in answers] == ["Utrecht", "Utrecht", "Bonn"]
 
@@ -228,13 +230,28 @@ def test_two_districts_of_a_city_become_one_range(lists: Path, tmp_path: Path) -
     rows = "5.39.0.0,5.39.0.255,EU,FR,,Roubaix (Centre),0,0\n5.39.1.0,5.39.1.255,EU,FR,,Roubaix (Nord),0,0\n"
     (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
     build.build(lists, tmp_path / "build")
-    assert json.loads((tmp_path / "build" / "sources.json").read_text())["places"] == 1
+    assert json.loads((tmp_path / "build" / "sources.json").read_text())["places"] == 2  # and nothing after it
 
 
 def test_a_place_out_of_order_stops_the_build(lists: Path, tmp_path: Path) -> None:
     rows = "5.39.1.0,5.39.1.255,EU,FR,,Roubaix,0,0\n5.39.0.0,5.39.0.255,EU,FR,,Lille,0,0\n"
     (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
-    with pytest.raises(ValueError, match="places are out of order"):
+    with pytest.raises(ValueError, match="rows out of order"):
+        build.build(lists, tmp_path / "build")
+    assert not (tmp_path / "build" / "sources.json").exists()
+
+
+def test_a_data_file_that_does_not_say_what_the_lists_say_stops_the_build(
+    lists: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write = build.write
+
+    def wrong(path: Path, day: date, rows: Iterable[Row]) -> None:
+        durres = Result(kind=Kind.VPN, provider="Mullvad", city="Durrës", country="AL")
+        write(path, day, ((first, durres if known and known.city == "Tirana" else known) for first, known in rows))
+
+    monkeypatch.setattr(build, "write", wrong)
+    with pytest.raises(ValueError, match=r"Durrës.*Tirana"):
         build.build(lists, tmp_path / "build")
     assert not (tmp_path / "build" / "sources.json").exists()
 
@@ -242,9 +259,9 @@ def test_a_place_out_of_order_stops_the_build(lists: Path, tmp_path: Path) -> No
 def test_ctrl_c_stops_the_build_at_once(lists: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write = build.write
 
-    def interrupted(path: Path, day: str, lists: Iterable[build.Piece], places: Iterable[build.Piece]) -> int:
+    def interrupted(path: Path, day: date, rows: Iterable[Row]) -> None:
         signal.raise_signal(signal.SIGINT)
-        return write(path, day, lists, places)
+        write(path, day, rows)
 
     monkeypatch.setattr(build, "write", interrupted)
     monkeypatch.setattr(sys, "argv", ["build_database.py", "build", str(lists), str(tmp_path / "build")])
@@ -288,7 +305,7 @@ def test_a_place_outside_the_public_part_of_ipv6_says_nothing_of_ipv4(lists: Pat
     rows = "0.0.0.0,7.255.255.255,EU,NL,,Utrecht,0,0\n::,1fff:ffff::,EU,CH,,Murten,0,0\n"  # IPv4 stops there
     (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
     build.build(lists, tmp_path / "build")
-    with installed(tmp_path / "build" / "whofrom.lmdb", tmp_path / "cache"):
+    with installed(tmp_path / "build" / FILE, tmp_path / "cache"):
         assert lookup("7.7.7.7") == Result(kind=None, provider=None, city="Utrecht", country="NL")
         assert lookup("8.8.8.8") is None
 
@@ -312,6 +329,27 @@ def test_too_few_places_stop_the_build(lists: Path, tmp_path: Path, monkeypatch:
 # =============================================================================
 # One answer for each address
 # =============================================================================
+
+
+def test_the_place_of_the_list_wins_then_the_one_of_dbip() -> None:
+    aws = datacenter("AWS", "Seoul", "KR")
+    tor = Result(kind=Kind.TOR, provider=None, city=None, country=None)
+    paris, lille = (Result(kind=None, provider=None, city=city, country="FR") for city in ("Paris", "Lille"))
+    lists = [(0, None), (10, tor), (20, aws), (30, None), (50, tor), (60, None)]
+    places = [(0, None), (5, paris), (15, lille), (25, None), (40, paris), (50, lille), (60, None)]
+    assert list(build.merged(lists, places)) == [
+        (0, None),
+        (5, paris),
+        (10, replace(tor, city="Paris", country="FR")),
+        (15, replace(tor, city="Lille", country="FR")),
+        (20, aws),
+        (25, aws),
+        (30, None),
+        (40, paris),
+        (50, replace(tor, city="Lille", country="FR")),  # both tables change here
+        (60, None),
+    ]
+
 
 networks = st.tuples(st.integers(0, 63), st.integers(26, 32))
 """One of the addresses of 1.0.0.0/26, by its last byte, and the prefix of a network around it."""
@@ -340,7 +378,7 @@ def test_the_first_list_wins_then_its_narrowest_network(
         patch.setattr(build, "IPTOASN", {"table.tsv.gz": ""})
         patch.setattr(build, "PLACES_AT_LEAST", 1)
         build.build(folder, folder / "build")
-        with installed(folder / "build" / "whofrom.lmdb", folder / "cache"):
+        with installed(folder / "build" / FILE, folder / "cache"):
             answers = [lookup(f"1.0.0.{address}") for address in range(64)]
 
     for address, answer in enumerate(answers):
