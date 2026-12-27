@@ -32,12 +32,6 @@ Changes: only the addresses are kept, merged with the other lists.
 
 Changes: each server stands for the 256 addresses around it, without the servers that lead to another country, merged with the other lists.
 
-## Hyperwatch database
-
-[hyperwatch/database](https://github.com/hyperwatch/database), licensed under the [Apache License 2.0](LICENSE).
-
-Changes: only the network of the browser of OpenAI is kept, merged with the other lists.
-
 ## IPtoASN
 
 [IPtoASN](https://iptoasn.com), under the [Public Domain Dedication and License 1.0](https://opendatacommons.org/licenses/pddl/1-0/).

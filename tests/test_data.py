@@ -101,7 +101,6 @@ def test_an_institution_that_runs_its_own_network_is_in_its_country(ip: str, cou
         ("openai-gptbot.json", Kind.AI, "OpenAI"),
         ("openai-searchbot.json", Kind.AI, "OpenAI"),
         ("openai-adsbot.json", Kind.AI, "OpenAI"),
-        ("openai-browser.md", Kind.AI, "OpenAI"),
         ("anthropic-ip-addresses.md", Kind.AI, "Anthropic"),
         ("google-agent.json", Kind.AI, "Google"),
         ("grok-build-cloud.json", Kind.AI, "Grok Build"),

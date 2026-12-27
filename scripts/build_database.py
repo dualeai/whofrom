@@ -236,14 +236,6 @@ SOURCES = (
     Source("openai-gptbot.json", "https://openai.com/gptbot.json", Kind.AI, "OpenAI", read_networks, 9),
     Source("openai-searchbot.json", "https://openai.com/searchbot.json", Kind.AI, "OpenAI", read_networks, 17),
     Source("openai-adsbot.json", "https://openai.com/adsbot.json", Kind.AI, "OpenAI", read_networks, 1),
-    Source(
-        "openai-browser.md",
-        "https://raw.githubusercontent.com/hyperwatch/database/main/robots/chatgpt-agent.md",
-        Kind.AI,
-        "OpenAI",
-        read_networks,
-        1,
-    ),
     Source("anthropic-sail.toml", "https://claude.com/.well-known/sail", Kind.AI, "Anthropic", read_quoted, 5),
     # The whole page: it also holds the addresses where Anthropic answers, and old ones
     Source(

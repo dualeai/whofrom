@@ -74,7 +74,7 @@ An address can be in several lists, such as a VPN that rents its servers in a cl
 | `ai` | In a range that an AI platform uses, for its agents, its crawlers or its other services | That an AI made the request: a person can take control of an agent's browser. Nor what sort of AI: crawlers and agents have the same kind |
 | `tor` | A Tor exit seen by the Tor Project | |
 | `private` | Not on the public internet: a private network, the machine itself, a reserved range | |
-| `None` | In none of the lists | That it is a home connection: whofrom has no list of the proxies that go through homes. Nor that a person made the request: many AI agents have no public list of addresses, such as the computers of Grok Bot |
+| `None` | In none of the lists | That it is a home connection: whofrom has no list of the proxies that go through homes. Nor that a person made the request: many AI agents have no public list of addresses, such as the cloud browser of ChatGPT or the computers of Grok Bot |
 
 - **Provider.** `provider` is the name of the service: AWS, Azure, Cloudflare, DigitalOcean, Fastly, Fly.io, GitHub, Google, Google Cloud, Modal, Oracle Cloud, Railway, Render, Vercel, Vultr, Yandex Cloud, iCloud Private Relay, Mullvad or ProtonVPN. For the other datacenters and VPNs, it is `None`: whofrom knows their ranges, not their names.
 - **Provider, when the kind is `ai`.** It is the platform, not its cloud: Amazon, Anthropic, Common Crawl (whose data trains AI models), Devin, Google, Grok Build (the former Cursor), LangSmith, Linkup, Meta, Mistral, OpenAI, Parallel, Perplexity or Reflection AI.
@@ -165,7 +165,6 @@ Both errors are a `WhofromError`:
 | Places | [IP Geolocation by DB-IP](https://db-ip.com), City Lite, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). For a provider whose own list gives places, such as iCloud Private Relay or Vultr: the place in that list |
 | Tor exits | [The Tor Project](https://check.torproject.org/torbulkexitlist) |
 | ProtonVPN | [tn3w/ProtonVPN-IPs](https://github.com/tn3w/ProtonVPN-IPs), Apache-2.0 |
-| The cloud browser of OpenAI | [hyperwatch/database](https://github.com/hyperwatch/database), Apache-2.0 |
 | Other VPNs and datacenters | [X4BNet/lists_vpn](https://github.com/X4BNet/lists_vpn), MIT, with [IPtoASN](https://iptoasn.com), PDDL 1.0 |
 | Yandex Cloud | [Its documentation](https://github.com/yandex-cloud/docs), CC BY 4.0, and the list of its CDN |
 | Meta | [The list of Fastly](https://ip-geolocation.fastly.com/meta-masque) with Meta in its name |
