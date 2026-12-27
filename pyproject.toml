@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "whofrom"
 version = "0.0.0.dev0"  # release.yml writes the version of its tag here, before it builds the package
-description = "Look up an IP address offline: its city and country, and whether it is a VPN, datacenter, Tor exit or privacy relay"
+description = "Look up an IP address offline: its city and country, and whether it is a VPN, datacenter, AI platform, Tor exit or privacy relay"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
@@ -21,6 +21,8 @@ keywords = [
     "geoip",
     "vpn",
     "datacenter",
+    "ai-agents",
+    "ai-crawlers",
     "tor",
     "privacy-relay",
     "offline",

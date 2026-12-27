@@ -46,7 +46,7 @@ def test_as_many_answers_as_a_row_can_number(tmp_path: Path) -> None:
         lambda whole: whole[: len(whole) // 2],
         lambda whole: whole[:-1],
         lambda whole: whole + b"\0",
-        lambda whole: whole[:60] + b"\xff" + whole[61:],  # one byte of the head
+        lambda whole: b"3" + whole[1:],  # the year 3026: the head is as long, and still says a day
         lambda whole: random.Random(0).randbytes(len(whole)),  # noqa: S311
         lambda _: b"<!doctype html>" * 100,
     ],

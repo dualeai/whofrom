@@ -83,7 +83,7 @@ SAMPLE = 1_000
 NETWORK = re.compile(r"[0-9a-fA-F]+[.:][0-9a-fA-F.:]*/\d+")
 """A network in any text, such as "3.5.140.0/22"."""
 PLACES_AT_LEAST = 3_300_000
-"""About half of the places in the file of 2026-12-26, neighbours joined. Each list has its own number, in SOURCES."""
+"""About half of the usual number of places, neighbours joined. Each list has its own number, in SOURCES."""
 COUNTRIES = frozenset(
     line.partition("\t")[0]
     for line in (files("tzdata.zoneinfo") / "iso3166.tab").read_text(encoding="utf-8").splitlines()
@@ -149,11 +149,17 @@ def read_lines(path: Path) -> Iterator[Range]:
 
 
 def read_geofeed(path: Path) -> Iterator[Range]:
-    """RFC 8805: network, country, region, city. A line can stop early."""
+    """RFC 8805: network, country, region, city. A line can stop early, and a comment starts with #."""
     with path.open(encoding="utf-8", newline="") as file:
-        for row in csv.reader(file):
+        for row in csv.reader(line for line in file if not line.startswith("#")):
             network, country, _, city, *_ = [*row, "", "", ""]
             yield network_range(network, place(country, city))
+
+
+def read_quoted(path: Path) -> Iterator[Range]:
+    """Every network or address between quotes. Anthropic and Amazon write an address alone, without its "/32"."""
+    for network in re.findall(r'"([\da-fA-F.:/]+)"', path.read_text(encoding="utf-8")):
+        yield network_range(network, None)
 
 
 def read_vultr(path: Path) -> Iterator[Range]:
@@ -217,11 +223,106 @@ class Source:
     provider: str
     read: Callable[[Path], Iterable[Range]]
     at_least: int
-    """About half of the networks that it held on 2026-12-26: with fewer, it is not the list that we know."""
+    """About half of the usual number of networks, or of the fewest that a short list ever held: with fewer, it is
+    not the list that we know."""
 
 
 SOURCES = (
     Source("tor.txt", "https://check.torproject.org/torbulkexitlist", Kind.TOR, "", read_lines, 600),
+    Source(
+        "openai-chatgpt-agents.json", "https://openai.com/chatgpt-agents.json", Kind.AI, "OpenAI", read_networks, 1_700
+    ),
+    Source("openai-chatgpt-user.json", "https://openai.com/chatgpt-user.json", Kind.AI, "OpenAI", read_networks, 180),
+    Source("openai-gptbot.json", "https://openai.com/gptbot.json", Kind.AI, "OpenAI", read_networks, 9),
+    Source("openai-searchbot.json", "https://openai.com/searchbot.json", Kind.AI, "OpenAI", read_networks, 17),
+    Source("openai-adsbot.json", "https://openai.com/adsbot.json", Kind.AI, "OpenAI", read_networks, 1),
+    Source("anthropic-sail.toml", "https://claude.com/.well-known/sail", Kind.AI, "Anthropic", read_quoted, 5),
+    # The whole page: it also holds the addresses where Anthropic answers, and old ones
+    Source(
+        "anthropic-ip-addresses.md",
+        "https://platform.claude.com/docs/en/api/ip-addresses.md",
+        Kind.AI,
+        "Anthropic",
+        read_networks,
+        4,
+    ),
+    # Its addresses without a "/" are not read
+    Source("devin.md", "https://docs.devin.ai/admin/common-issues.md", Kind.AI, "Devin", read_networks, 1),
+    Source(
+        "google-agent.json",
+        "https://developers.google.com/static/crawling/ipranges/user-triggered-agents.json",
+        Kind.AI,
+        "Google",
+        read_networks,
+        9,
+    ),
+    Source(
+        "grok-build-cloud.json",
+        "https://docs.grok.com/build/agents-window/ips.json",
+        Kind.AI,
+        "Grok Build",
+        read_networks,
+        200,
+    ),
+    Source(
+        "grok-build-hosted.json",
+        "https://docs.grok.com/build/agents-window/agent-sdk/egress-ips.json",
+        Kind.AI,
+        "Grok Build",
+        read_networks,
+        25,
+    ),
+    Source(
+        "amazon-amazonbot.json",
+        "https://amzndevresources.com/amazonbot/amazonbot-ip-addresses.json",
+        Kind.AI,
+        "Amazon",
+        read_quoted,
+        260,
+    ),
+    Source(
+        "amazon-searchbot.json",
+        "https://amzndevresources.com/amazonbot/searchbot-ip-addresses.json",
+        Kind.AI,
+        "Amazon",
+        read_quoted,
+        250,
+    ),
+    Source(
+        "amazon-user.json",
+        "https://amzndevresources.com/amazonbot/amznuser-ip-addresses.json",
+        Kind.AI,
+        "Amazon",
+        read_quoted,
+        500,
+    ),
+    Source("common-crawl.json", "https://index.commoncrawl.org/ccbot.json", Kind.AI, "Common Crawl", read_networks, 2),
+    Source(
+        "langsmith.json",
+        "https://docs.langchain.com/langsmith/egress-ip-addresses.json",
+        Kind.AI,
+        "LangSmith",
+        read_networks,
+        45,
+    ),
+    Source("linkup-bot.txt", "https://www.linkup.so/linkupbot-ips.txt", Kind.AI, "Linkup", read_networks, 1),
+    Source("linkup-user.txt", "https://www.linkup.so/linkup-user-ips.txt", Kind.AI, "Linkup", read_networks, 1),
+    Source("mistral-index.json", "https://mistral.ai/mistralai-index-ips.json", Kind.AI, "Mistral", read_networks, 1),
+    Source("mistral-user.json", "https://mistral.ai/mistralai-user-ips.json", Kind.AI, "Mistral", read_networks, 2),
+    Source("parallel.json", "https://docs.parallel.ai/resources/shapbot.json", Kind.AI, "Parallel", read_networks, 5),
+    Source(
+        "perplexity-bot.json", "https://www.perplexity.ai/perplexitybot.json", Kind.AI, "Perplexity", read_networks, 4
+    ),
+    Source(
+        "perplexity-user.json",
+        "https://www.perplexity.ai/perplexity-user.json",
+        Kind.AI,
+        "Perplexity",
+        read_networks,
+        2,
+    ),
+    Source("reflection.json", "https://reflection.ai/bot/ips.json", Kind.AI, "Reflection AI", read_networks, 1),
+    Source("fastly-meta.csv", "https://ip-geolocation.fastly.com/meta-masque", Kind.AI, "Meta", read_geofeed, 1_800),
     Source(
         "icloud-private-relay.csv",
         "https://mask-api.icloud.com/egress-ip-ranges.csv",
@@ -229,6 +330,9 @@ SOURCES = (
         "iCloud Private Relay",
         read_geofeed,
         140_000,
+    ),
+    Source(
+        "fastly-relay.csv", "https://ip-geolocation.fastly.com/agent-relay", Kind.RELAY, "Fastly", read_geofeed, 3_700
     ),
     Source("mullvad.json", "https://api.mullvad.net/www/relays/all/", Kind.VPN, "Mullvad", read_mullvad, 130),
     Source(
@@ -271,6 +375,12 @@ SOURCES = (
         read_lines,
         1_300,
     ),
+    # Before AWS, whose list holds some addresses of Fly.io
+    Source("fly.csv", "https://geofeed.flyio.net/geofeed.csv", Kind.DATACENTER, "Fly.io", read_geofeed, 90),
+    Source("modal.csv", "https://geofeed.modal.com/geofeed.csv", Kind.DATACENTER, "Modal", read_geofeed, 120),
+    Source("railway.csv", "https://geofeed.railway.com", Kind.DATACENTER, "Railway", read_geofeed, 8),
+    Source("render.csv", "https://render.com/geofeed.csv", Kind.DATACENTER, "Render", read_geofeed, 10),
+    Source("vercel.csv", "https://ip-ranges.vercel-infra.com/geofeed.csv", Kind.DATACENTER, "Vercel", read_geofeed, 45),
     Source("aws.json", "https://ip-ranges.amazonaws.com/ip-ranges.json", Kind.DATACENTER, "AWS", read_networks, 9_000),
     Source(
         "azure.json",
@@ -354,7 +464,7 @@ SOURCES = (
 )
 """The first list that holds an address says what is behind it.
 
-README promises the order of the kinds: Tor, relay, VPN, datacenter. Within a kind, X4BNet comes last: it
+README promises the order of the kinds: Tor, AI, relay, VPN, datacenter. Within a kind, X4BNet comes last: it
 names no provider.
 """
 
@@ -371,7 +481,7 @@ def networks_of(source: Source, folder: Path) -> list[Range]:
 def read_places(path: Path) -> Iterator[Row]:
     """The rows of DB-IP, in order. They leave no gap: an unknown range has a row too, without a country.
 
-    A few places are outside 2000::/3, where `lookup` never asks: they are left out.
+    A place outside 2000::/3 is left out: `lookup` never asks for one.
     """
     after = 0  # a row starts there: the numbers of IPv6 start again at 0
     with gzip.open(path, "rt", encoding="utf-8", newline="") as file:
@@ -443,7 +553,7 @@ def check(path: Path, rows: Iterable[Row]) -> int:
 @retry(
     retry=retry_if_exception_type((aiohttp.ClientError, TimeoutError)),
     stop=stop_after_attempt(ATTEMPTS),
-    wait=wait_random_exponential(),
+    wait=wait_random_exponential(multiplier=10),
     before_sleep=before_sleep_log(logger, logging.WARNING),
     reraise=True,
 )

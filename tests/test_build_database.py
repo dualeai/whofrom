@@ -39,6 +39,7 @@ def asn_table(*rows: tuple[str, str, int]) -> bytes:
 FILES: dict[str, object] = {
     "tor.txt": "171.25.193.25\n80.67.167.81\n",
     "icloud-private-relay.csv": "172.224.226.0/27,GB,GB-EN,London,\n2a02:26f7:b000::/45,FR,FR-IDF,Paris,\n",
+    "anthropic-sail.toml": 'modified = 2026-12-23T01:01:51Z\nipv4_prefixes = ["3.5.142.7", "3.5.142.64/26"]\n',
     "mullvad.json": [
         {"ipv4_addr_in": "45.142.26.2", "country_code": "al", "city_name": "Tirana"},
         {"ipv4_addr_in": "45.142.26.9", "country_code": "al", "city_name": "Tirana"},
@@ -55,6 +56,8 @@ FILES: dict[str, object] = {
     },
     "x4bnet-vpn-asn.txt": "AS9009 # M247\n",
     "x4bnet-vpn-manual.txt": "# Manually added netblocks\n194.5.52.0/23 # A VPN\n45.142.26.201/32\n",  # then Mullvad's
+    "fly.csv": "3.5.143.129/32,US,,,\n",
+    "modal.csv": "# Modal geofeed, RFC 9632 format\n155.68.0.0/19,US,US-VA,Ashburn,\n",
     "aws.json": {
         "prefixes": [{"ip_prefix": "3.5.140.0/22"}, {"ip_prefix": "3.5.140.0/22"}],
         "ipv6_prefixes": [{"ipv6_prefix": "2600:1F18::/33"}],  # capitals are as valid
@@ -125,6 +128,9 @@ def test_each_way_of_reading_a_list_reaches_the_answers(lists: Path, tmp_path: P
         "80.67.167.81": Result(kind=Kind.TOR, provider=None, city=None, country=None),
         "172.224.226.31": Result(kind=Kind.RELAY, provider="iCloud Private Relay", city="London", country="GB"),
         "2a02:26f7:b007::1": Result(kind=Kind.RELAY, provider="iCloud Private Relay", city="Paris", country="FR"),
+        "3.5.142.7": Result(kind=Kind.AI, provider="Anthropic", city="Ashburn", country="US"),  # in AWS
+        "3.5.142.8": datacenter("AWS", "Ashburn", "US"),
+        "3.5.142.127": Result(kind=Kind.AI, provider="Anthropic", city="Ashburn", country="US"),
         # The exits of a VPN server are beside its address
         "45.142.26.2": mullvad,
         "45.142.26.201": mullvad,
@@ -134,6 +140,8 @@ def test_each_way_of_reading_a_list_reaches_the_answers(lists: Path, tmp_path: P
         "37.120.129.1": unnamed_vpn,
         "194.5.53.1": unnamed_vpn,
         "3.5.143.1": datacenter("AWS", "Ashburn", "US"),
+        "3.5.143.129": datacenter("Fly.io", None, "US"),  # in AWS
+        "155.68.0.1": datacenter("Modal", "Ashburn", "US"),
         "3.5.144.1": Result(kind=None, provider=None, city="Ashburn", country="US"),
         "2600:1f18::1": datacenter("AWS", "Ashburn", "US"),
         "34.1.210.1": datacenter("Google Cloud", None, None),
@@ -177,17 +185,18 @@ def test_a_country_becomes_its_iso_code(lists: Path, tmp_path: Path) -> None:
     assert [answer and answer.country for answer in answers] == list(expected.values())
 
 
-def test_tor_wins_then_relay_then_vpn_then_datacenter(lists: Path, tmp_path: Path) -> None:
+def test_tor_wins_then_ai_then_relay_then_vpn_then_datacenter(lists: Path, tmp_path: Path) -> None:
     """The order that the README gives. Each network lies in the one of the next list."""
     build.build(lists, tmp_path / "build")  # the build below replaces its data
     (lists / "tor.txt").write_text("45.142.26.1\n")
-    (lists / "icloud-private-relay.csv").write_text("45.142.26.0/30,GB,GB-EN,London,\n")
+    (lists / "anthropic-sail.toml").write_text('ipv4_prefixes = ["45.142.26.0/30"]')
+    (lists / "icloud-private-relay.csv").write_text("45.142.26.0/29,GB,GB-EN,London,\n")
     # Mullvad has 45.142.26.0/24
     (lists / "aws.json").write_text('{"prefixes": [{"ip_prefix": "45.142.24.0/22"}], "ipv6_prefixes": []}')
     build.build(lists, tmp_path / "build")
     with installed(tmp_path / "build" / FILE, tmp_path / "cache"):
-        answers = [lookup(ip) for ip in ("45.142.26.1", "45.142.26.2", "45.142.26.99", "45.142.24.1")]
-    assert [answer and answer.kind for answer in answers] == ["tor", "relay", "vpn", "datacenter"]
+        answers = [lookup(ip) for ip in ("45.142.26.1", "45.142.26.2", "45.142.26.5", "45.142.26.99", "45.142.24.1")]
+    assert [answer and answer.kind for answer in answers] == ["tor", "ai", "relay", "vpn", "datacenter"]
 
 
 def test_white_space_in_the_name_of_a_city_becomes_one_space(lists: Path, tmp_path: Path) -> None:
@@ -226,7 +235,7 @@ def test_the_summary_counts_what_each_list_held(lists: Path, tmp_path: Path) -> 
 
 
 def test_two_districts_of_a_city_become_one_range(lists: Path, tmp_path: Path) -> None:
-    """With a range for each district, the file would weigh 12 % more."""
+    """With a range for each district, the file would be larger."""
     rows = "5.39.0.0,5.39.0.255,EU,FR,,Roubaix (Centre),0,0\n5.39.1.0,5.39.1.255,EU,FR,,Roubaix (Nord),0,0\n"
     (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
     build.build(lists, tmp_path / "build")
@@ -329,26 +338,6 @@ def test_too_few_places_stop_the_build(lists: Path, tmp_path: Path, monkeypatch:
 # =============================================================================
 # One answer for each address
 # =============================================================================
-
-
-def test_the_place_of_the_list_wins_then_the_one_of_dbip() -> None:
-    aws = datacenter("AWS", "Seoul", "KR")
-    tor = Result(kind=Kind.TOR, provider=None, city=None, country=None)
-    paris, lille = (Result(kind=None, provider=None, city=city, country="FR") for city in ("Paris", "Lille"))
-    lists = [(0, None), (10, tor), (20, aws), (30, None), (50, tor), (60, None)]
-    places = [(0, None), (5, paris), (15, lille), (25, None), (40, paris), (50, lille), (60, None)]
-    assert list(build.merged(lists, places)) == [
-        (0, None),
-        (5, paris),
-        (10, replace(tor, city="Paris", country="FR")),
-        (15, replace(tor, city="Lille", country="FR")),
-        (20, aws),
-        (25, aws),
-        (30, None),
-        (40, paris),
-        (50, replace(tor, city="Lille", country="FR")),  # both tables change here
-        (60, None),
-    ]
 
 
 networks = st.tuples(st.integers(0, 63), st.integers(26, 32))

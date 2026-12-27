@@ -42,7 +42,7 @@ upgrade:
 # Building
 # ============================================================================
 
-# Fetch today's source lists into downloads/ (about 120 MB).
+# Fetch today's source lists into downloads/.
 download:
 	rm -rf downloads
 	uv run python scripts/build_database.py download downloads

@@ -26,7 +26,7 @@ ROOT = Path(__file__).parent.parent
 LISTS = ROOT / "downloads"
 DATA_FILE = ROOT / "build" / FILE
 
-ORDER = [Kind.TOR, Kind.RELAY, Kind.VPN, Kind.DATACENTER]
+ORDER = [Kind.TOR, Kind.AI, Kind.RELAY, Kind.VPN, Kind.DATACENTER]
 """The README: an address that several lists hold gets the first of these kinds."""
 
 
@@ -91,10 +91,41 @@ def test_an_institution_that_runs_its_own_network_is_in_its_country(ip: str, cou
 @pytest.mark.parametrize(
     ("name", "kind", "provider"),
     [
+        ("tor.txt", Kind.TOR, None),
+        ("amazon-amazonbot.json", Kind.AI, "Amazon"),
+        ("amazon-searchbot.json", Kind.AI, "Amazon"),
+        ("amazon-user.json", Kind.AI, "Amazon"),
+        ("anthropic-sail.toml", Kind.AI, "Anthropic"),
+        ("openai-chatgpt-agents.json", Kind.AI, "OpenAI"),
+        ("openai-chatgpt-user.json", Kind.AI, "OpenAI"),
+        ("openai-gptbot.json", Kind.AI, "OpenAI"),
+        ("openai-searchbot.json", Kind.AI, "OpenAI"),
+        ("openai-adsbot.json", Kind.AI, "OpenAI"),
+        ("anthropic-ip-addresses.md", Kind.AI, "Anthropic"),
+        ("google-agent.json", Kind.AI, "Google"),
+        ("grok-build-cloud.json", Kind.AI, "Grok Build"),
+        ("grok-build-hosted.json", Kind.AI, "Grok Build"),
+        ("common-crawl.json", Kind.AI, "Common Crawl"),
+        ("langsmith.json", Kind.AI, "LangSmith"),
+        ("linkup-bot.txt", Kind.AI, "Linkup"),
+        ("linkup-user.txt", Kind.AI, "Linkup"),
+        ("mistral-index.json", Kind.AI, "Mistral"),
+        ("mistral-user.json", Kind.AI, "Mistral"),
+        ("parallel.json", Kind.AI, "Parallel"),
+        ("perplexity-bot.json", Kind.AI, "Perplexity"),
+        ("perplexity-user.json", Kind.AI, "Perplexity"),
+        ("reflection.json", Kind.AI, "Reflection AI"),
+        ("fastly-meta.csv", Kind.AI, "Meta"),
+        ("fastly-relay.csv", Kind.RELAY, "Fastly"),
         ("icloud-private-relay.csv", Kind.RELAY, "iCloud Private Relay"),
         ("x4bnet-vpn-manual.txt", Kind.VPN, None),
         ("x4bnet-vpn-pia.txt", Kind.VPN, None),
         ("x4bnet-vpn-protonvpn.txt", Kind.VPN, None),
+        ("fly.csv", Kind.DATACENTER, "Fly.io"),
+        ("modal.csv", Kind.DATACENTER, "Modal"),
+        ("railway.csv", Kind.DATACENTER, "Railway"),
+        ("render.csv", Kind.DATACENTER, "Render"),
+        ("vercel.csv", Kind.DATACENTER, "Vercel"),
         ("aws.json", Kind.DATACENTER, "AWS"),
         ("azure.json", Kind.DATACENTER, "Azure"),
         ("cloudflare-v4.txt", Kind.DATACENTER, "Cloudflare"),
@@ -113,7 +144,8 @@ def test_an_institution_that_runs_its_own_network_is_in_its_country(ip: str, cou
     ],
 )
 def test_what_a_publisher_lists_is_found(name: str, kind: Kind, provider: str | None) -> None:
-    words = [word for word in re.split(r"[^\w.:/]+", read(name)) if "/" in word]
+    # Any word that can be an address, with or without a "/", but not the ":" of JSON
+    words = [word for word in re.split(r"[^\w.:/]+", read(name)) if "." in word or ":" in word[1:]]
     addresses: list[IPv4Address | IPv6Address] = []
     for word in words[:: len(words) // 2_000 + 1]:
         with suppress(ValueError):  # a link, a date
@@ -125,7 +157,7 @@ def test_what_a_publisher_lists_is_found(name: str, kind: Kind, provider: str | 
 @pytest.mark.parametrize(
     ("name", "address", "kind", "provider"),
     [
-        ("tor.txt", r"^\S+$", Kind.TOR, None),
+        ("devin.md", r"^\* (\S+)/\d+$", Kind.AI, "Devin"),  # not its addresses without a "/"
         ("mullvad.json", r'"ipv4_addr_in": ?"([^"]+)"', Kind.VPN, "Mullvad"),
     ],
 )
@@ -152,16 +184,24 @@ def test_the_addresses_of_a_network_that_x4bnet_names_are_found(number: int, kin
     check(kind, None, (ip for ends in rows for ip in ends))
 
 
-def test_an_exit_of_icloud_private_relay_is_where_apple_says() -> None:
+@pytest.mark.parametrize(
+    ("name", "provider"),
+    [
+        ("fastly-meta.csv", "Meta"),
+        ("fastly-relay.csv", "Fastly"),
+        ("icloud-private-relay.csv", "iCloud Private Relay"),
+    ],
+)
+def test_an_address_is_where_its_publisher_says(name: str, provider: str) -> None:
+    lines = [line for line in read(name).splitlines() if not line.startswith("#")]
     compared = 0
-    with (LISTS / "icloud-private-relay.csv").open(encoding="utf-8", newline="") as file:
-        for network, country, _, city, *_ in csv.reader(islice(file, None, None, 100)):
-            answer = lookup(ip_network(network)[0])
-            assert answer
-            if answer.kind == Kind.RELAY:
-                assert (answer.country, answer.city) == (country, city.strip() or None), network
-                compared += 1
-    assert compared > 1_000
+    for network, country, _, city, *_ in csv.reader(lines[:: len(lines) // 2_000 + 1]):
+        answer = lookup(ip_network(network)[0])
+        assert answer
+        if answer.provider == provider:  # else another list holds it too
+            assert (answer.country, answer.city) == (country, city.strip() or None), network
+            compared += 1
+    assert compared
 
 
 def test_an_address_in_no_list_is_where_dbip_says() -> None:
