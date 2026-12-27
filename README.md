@@ -76,7 +76,7 @@ An address can be in several lists, such as a VPN that rents its servers in a cl
 | `private` | Not on the public internet: a private network, the machine itself, a reserved range | |
 | `None` | In none of the lists | That it is a home connection: whofrom has no list of the proxies that go through homes. Nor that a person made the request: many AI agents have no public list of addresses, such as the computers of Grok Bot |
 
-- **Provider.** `provider` is the name of the service: AWS, Azure, Cloudflare, DigitalOcean, Fastly, GitHub, Google, Google Cloud, Oracle Cloud, Vultr, Yandex Cloud, iCloud Private Relay, Mullvad or ProtonVPN. For the other datacenters and VPNs, it is `None`: whofrom knows their ranges, not their names.
+- **Provider.** `provider` is the name of the service: AWS, Azure, Cloudflare, DigitalOcean, Fastly, Fly.io, GitHub, Google, Google Cloud, Modal, Oracle Cloud, Railway, Render, Vercel, Vultr, Yandex Cloud, iCloud Private Relay, Mullvad or ProtonVPN. For the other datacenters and VPNs, it is `None`: whofrom knows their ranges, not their names.
 - **Provider, when the kind is `ai`.** It is the platform, not its cloud: Amazon, Anthropic, Common Crawl (whose data trains AI models), Devin, Google, Grok Build (the former Cursor), LangSmith, Linkup, Meta, Mistral, OpenAI, Parallel, Perplexity or Reflection AI.
 - **One name, two kinds.** Google is `ai` or `datacenter`, and Fastly is `relay` or `datacenter`: test `kind` and `provider` together.
 - **Suppliers.** Where no list names the customer, the name is that of the supplier: an AI lab can work from the machines of another company.

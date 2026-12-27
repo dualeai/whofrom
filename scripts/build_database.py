@@ -149,9 +149,9 @@ def read_lines(path: Path) -> Iterator[Range]:
 
 
 def read_geofeed(path: Path) -> Iterator[Range]:
-    """RFC 8805: network, country, region, city. A line can stop early."""
+    """RFC 8805: network, country, region, city. A line can stop early, and a comment starts with #."""
     with path.open(encoding="utf-8", newline="") as file:
-        for row in csv.reader(file):
+        for row in csv.reader(line for line in file if not line.startswith("#")):
             network, country, _, city, *_ = [*row, "", "", ""]
             yield network_range(network, place(country, city))
 
@@ -383,6 +383,12 @@ SOURCES = (
         read_lines,
         1_300,
     ),
+    # Before AWS, whose list holds some addresses of Fly.io
+    Source("fly.csv", "https://geofeed.flyio.net/geofeed.csv", Kind.DATACENTER, "Fly.io", read_geofeed, 90),
+    Source("modal.csv", "https://geofeed.modal.com/geofeed.csv", Kind.DATACENTER, "Modal", read_geofeed, 120),
+    Source("railway.csv", "https://geofeed.railway.com", Kind.DATACENTER, "Railway", read_geofeed, 8),
+    Source("render.csv", "https://render.com/geofeed.csv", Kind.DATACENTER, "Render", read_geofeed, 10),
+    Source("vercel.csv", "https://ip-ranges.vercel-infra.com/geofeed.csv", Kind.DATACENTER, "Vercel", read_geofeed, 45),
     Source("aws.json", "https://ip-ranges.amazonaws.com/ip-ranges.json", Kind.DATACENTER, "AWS", read_networks, 9_000),
     Source(
         "azure.json",

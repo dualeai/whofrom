@@ -56,6 +56,8 @@ FILES: dict[str, object] = {
     },
     "x4bnet-vpn-asn.txt": "AS9009 # M247\n",
     "x4bnet-vpn-manual.txt": "# Manually added netblocks\n194.5.52.0/23 # A VPN\n45.142.26.201/32\n",  # then Mullvad's
+    "fly.csv": "3.5.143.129/32,US,,,\n",
+    "modal.csv": "# Modal geofeed, RFC 9632 format\n155.68.0.0/19,US,US-VA,Ashburn,\n",
     "aws.json": {
         "prefixes": [{"ip_prefix": "3.5.140.0/22"}, {"ip_prefix": "3.5.140.0/22"}],
         "ipv6_prefixes": [{"ipv6_prefix": "2600:1F18::/33"}],  # capitals are as valid
@@ -138,6 +140,8 @@ def test_each_way_of_reading_a_list_reaches_the_answers(lists: Path, tmp_path: P
         "37.120.129.1": unnamed_vpn,
         "194.5.53.1": unnamed_vpn,
         "3.5.143.1": datacenter("AWS", "Ashburn", "US"),
+        "3.5.143.129": datacenter("Fly.io", None, "US"),  # in AWS
+        "155.68.0.1": datacenter("Modal", "Ashburn", "US"),
         "3.5.144.1": Result(kind=None, provider=None, city="Ashburn", country="US"),
         "2600:1f18::1": datacenter("AWS", "Ashburn", "US"),
         "34.1.210.1": datacenter("Google Cloud", None, None),
