@@ -1,8 +1,7 @@
 """What is written is what is read: every row comes back, and every address gets the answer of its row."""
 
 from datetime import date
-from itertools import groupby, pairwise
-from operator import itemgetter
+from itertools import accumulate, pairwise
 from pathlib import Path
 
 import pytest
@@ -38,7 +37,7 @@ def check(folder: Path, rows: list[Row]) -> None:
     """Write the rows, read them all, then ask for the first, a middle and the last address of each one."""
     write(folder / "file", DAY, rows)
     database = Database(folder / "file")
-    assert list(database.rows()) == [next(same) for _, same in groupby(rows, key=itemgetter(1))]
+    assert list(database.rows()) == rows
     for (first, answer), (after, _) in pairwise([*rows, (END, None)]):
         for address in (first, (first + after) // 2, after - 1):
             assert database.find(address) == answer, hex(address)
@@ -131,16 +130,24 @@ STARTS = st.one_of(
 )
 
 
-def tables(answers: list[Result | None]) -> st.SearchStrategy[list[Row]]:
-    """Any rows, neighbours that say the same among them."""
-    rows = st.dictionaries(STARTS, st.sampled_from(answers), max_size=90)
-    return rows.map(lambda each: sorted({0: None, **each}.items(), key=lambda row: row[0]))
+def table(steps: dict[int, int]) -> list[Row]:
+    """The first address of each row, and how far its answer is from the one before in ANSWERS: never the same."""
+    starts = sorted({0: 0, **steps})
+    numbers = accumulate(steps.get(start, 0) for start in starts)
+    return [(start, ANSWERS[number % len(ANSWERS)]) for start, number in zip(starts, numbers, strict=True)]
 
 
 @settings(max_examples=300, deadline=None)  # it writes files
-@given(rows=tables(ANSWERS))
+@given(rows=st.dictionaries(STARTS, st.integers(1, len(ANSWERS) - 1), max_size=90).map(table))
 def test_any_rows(tmp_path_factory: pytest.TempPathFactory, rows: list[Row]) -> None:
     check(tmp_path_factory.mktemp("any"), rows)
+
+
+def test_neighbours_that_say_the_same_become_one_row(tmp_path: Path) -> None:
+    paris, vpn = city("Paris"), behind(Kind.VPN)
+    rows = [(0, None), (5, None), (9, paris), (IPV4_END, paris), (IPV6, vpn), (IPV6 + 3, vpn), (IPV6 + NETWORK, None)]
+    write(tmp_path / "file", DAY, rows)
+    assert list(Database(tmp_path / "file").rows()) == [(0, None), (9, paris), (IPV6, vpn), (IPV6 + NETWORK, None)]
 
 
 def test_ipv6_before_the_public_part(tmp_path: Path) -> None:

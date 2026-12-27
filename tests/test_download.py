@@ -147,8 +147,9 @@ def test_a_machine_without_a_network_can_try_later(released: GitHub) -> None:
         prefetch()
 
 
-def test_the_web_page_of_a_hotel_in_place_of_github_can_be_tried_later(released: GitHub) -> None:
-    released.release_body = b"<!doctype html><title>Sign in</title>"
+@pytest.mark.parametrize("body", [b"<!doctype html><title>Sign in</title>", b"{}"])
+def test_the_page_of_a_hotel_in_place_of_github_can_be_tried_later(released: GitHub, body: bytes) -> None:
+    released.release_body = body
     with pytest.raises(TransientError):
         prefetch()
 

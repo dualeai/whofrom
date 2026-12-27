@@ -91,6 +91,7 @@ def test_an_institution_that_runs_its_own_network_is_in_its_country(ip: str, cou
 @pytest.mark.parametrize(
     ("name", "kind", "provider"),
     [
+        ("tor.txt", Kind.TOR, None),
         ("icloud-private-relay.csv", Kind.RELAY, "iCloud Private Relay"),
         ("x4bnet-vpn-manual.txt", Kind.VPN, None),
         ("x4bnet-vpn-pia.txt", Kind.VPN, None),
@@ -113,7 +114,8 @@ def test_an_institution_that_runs_its_own_network_is_in_its_country(ip: str, cou
     ],
 )
 def test_what_a_publisher_lists_is_found(name: str, kind: Kind, provider: str | None) -> None:
-    words = [word for word in re.split(r"[^\w.:/]+", read(name)) if "/" in word]
+    # Any word that can be an address, with or without a "/", but not the ":" of JSON
+    words = [word for word in re.split(r"[^\w.:/]+", read(name)) if "." in word or ":" in word[1:]]
     addresses: list[IPv4Address | IPv6Address] = []
     for word in words[:: len(words) // 2_000 + 1]:
         with suppress(ValueError):  # a link, a date
@@ -125,7 +127,6 @@ def test_what_a_publisher_lists_is_found(name: str, kind: Kind, provider: str | 
 @pytest.mark.parametrize(
     ("name", "address", "kind", "provider"),
     [
-        ("tor.txt", r"^\S+$", Kind.TOR, None),
         ("mullvad.json", r'"ipv4_addr_in": ?"([^"]+)"', Kind.VPN, "Mullvad"),
     ],
 )

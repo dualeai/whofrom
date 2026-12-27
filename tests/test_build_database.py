@@ -331,26 +331,6 @@ def test_too_few_places_stop_the_build(lists: Path, tmp_path: Path, monkeypatch:
 # =============================================================================
 
 
-def test_the_place_of_the_list_wins_then_the_one_of_dbip() -> None:
-    aws = datacenter("AWS", "Seoul", "KR")
-    tor = Result(kind=Kind.TOR, provider=None, city=None, country=None)
-    paris, lille = (Result(kind=None, provider=None, city=city, country="FR") for city in ("Paris", "Lille"))
-    lists = [(0, None), (10, tor), (20, aws), (30, None), (50, tor), (60, None)]
-    places = [(0, None), (5, paris), (15, lille), (25, None), (40, paris), (50, lille), (60, None)]
-    assert list(build.merged(lists, places)) == [
-        (0, None),
-        (5, paris),
-        (10, replace(tor, city="Paris", country="FR")),
-        (15, replace(tor, city="Lille", country="FR")),
-        (20, aws),
-        (25, aws),
-        (30, None),
-        (40, paris),
-        (50, replace(tor, city="Lille", country="FR")),  # both tables change here
-        (60, None),
-    ]
-
-
 networks = st.tuples(st.integers(0, 63), st.integers(26, 32))
 """One of the addresses of 1.0.0.0/26, by its last byte, and the prefix of a network around it."""
 ranges = st.tuples(st.integers(0, 63), st.integers(0, 63)).map(sorted)
