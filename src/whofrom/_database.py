@@ -168,6 +168,8 @@ class Kind(StrEnum):
     """In a range of a VPN provider."""
     RELAY = "relay"
     """A privacy relay, such as iCloud Private Relay."""
+    AI = "ai"
+    """In a range that an AI platform uses. It does not mean that an AI made the request."""
     TOR = "tor"
     """A Tor exit."""
     PRIVATE = "private"
@@ -181,7 +183,7 @@ class Result:
     kind: Kind | None
     """None: the address is in none of the lists. It does not mean a home connection."""
     provider: str | None
-    """Who runs it, such as "AWS" or "iCloud Private Relay"."""
+    """Who runs it, such as "AWS" or "iCloud Private Relay". For the kind `ai`, who uses it, such as "OpenAI"."""
     city: str | None
     """Name of the city, a best guess."""
     country: str | None

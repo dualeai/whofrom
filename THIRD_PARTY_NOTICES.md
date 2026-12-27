@@ -32,6 +32,12 @@ Changes: only the addresses are kept, merged with the other lists.
 
 Changes: each server stands for the 256 addresses around it, without the servers that lead to another country, merged with the other lists.
 
+## Hyperwatch database
+
+[hyperwatch/database](https://github.com/hyperwatch/database), licensed under the [Apache License 2.0](LICENSE).
+
+Changes: only the network of the browser of OpenAI is kept, merged with the other lists.
+
 ## IPtoASN
 
 [IPtoASN](https://iptoasn.com), under the [Public Domain Dedication and License 1.0](https://opendatacommons.org/licenses/pddl/1-0/).
@@ -42,20 +48,61 @@ Changes: each server stands for the 256 addresses around it, without the servers
 
 ## Address lists of the providers
 
-Each list is published by the company that runs the addresses, and keeps its publisher's terms. Duale AI claims no right in them and adds no terms.
+Each list is published by the company that runs or uses the addresses, and keeps its publisher's terms. Duale AI claims no right in them and adds no terms.
 
+- [Amazon, for its crawlers](https://developer.amazon.com/amazonbot)
 - [Amazon Web Services](https://docs.aws.amazon.com/vpc/latest/userguide/aws-ip-ranges.html)
+- [Anthropic](https://platform.claude.com/docs/en/api/ip-addresses)
 - [Apple, iCloud Private Relay](https://developer.apple.com/icloud/prepare-your-network-for-icloud-private-relay/)
 - [Cloudflare](https://www.cloudflare.com/ips/)
+- [Common Crawl](https://commoncrawl.org/ccbot)
+- [Devin](https://docs.devin.ai/admin/common-issues)
 - [DigitalOcean](https://digitalocean.com/geo/google.csv)
 - [Fastly](https://www.fastly.com/documentation/reference/api/utils/public-ip-list/)
+- [Fastly, for Meta](https://ip-geolocation.fastly.com/meta-masque)
 - [GitHub](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-githubs-ip-addresses)
 - [Google and Google Cloud](https://support.google.com/a/answer/10026322)
+- [Google, for its agents](https://developers.google.com/crawling/docs/crawlers-fetchers/verify-google-requests)
+- [Grok Build](https://docs.grok.com/build/agents-window/cloud-agent/security-network), and [the agents that it hosts](https://docs.grok.com/build/agents-window/agent-sdk/egress-ips.json)
+- [Linkup](https://www.linkup.so/bot)
 - [Microsoft Azure](https://www.microsoft.com/en-us/download/details.aspx?id=56519)
+- [Mistral](https://docs.mistral.ai/robots)
 - [Mullvad](https://mullvad.net/en/servers)
+- [OpenAI](https://developers.openai.com/api/docs/bots), and its list [chatgpt-agents.json](https://openai.com/chatgpt-agents.json)
 - [Oracle Cloud](https://docs.oracle.com/en-us/iaas/Content/General/Concepts/addressranges.htm)
+- [Parallel](https://parallel.ai/parallel-web-systems-bots)
+- [Perplexity](https://docs.perplexity.ai/docs/resources/perplexity-crawlers)
+- [Reflection AI](https://reflection.ai/legal/reflectionbot)
 - [Vultr](https://geofeed.constant.com/)
 - [Yandex Cloud, for its CDN](https://tech.cdn.yandex.net/prefixes/yc.json)
+
+## LangSmith
+
+[langchain-ai/docs](https://github.com/langchain-ai/docs): the addresses of LangSmith.
+
+```text
+MIT License
+
+Copyright (c) 2025 LangChain
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## X4BNet lists_vpn
 

@@ -39,6 +39,7 @@ def asn_table(*rows: tuple[str, str, int]) -> bytes:
 FILES: dict[str, object] = {
     "tor.txt": "171.25.193.25\n80.67.167.81\n",
     "icloud-private-relay.csv": "172.224.226.0/27,GB,GB-EN,London,\n2a02:26f7:b000::/45,FR,FR-IDF,Paris,\n",
+    "anthropic-sail.toml": 'modified = 2026-12-23T01:01:51Z\nipv4_prefixes = ["3.5.142.7", "3.5.142.64/26"]\n',
     "mullvad.json": [
         {"ipv4_addr_in": "45.142.26.2", "country_code": "al", "city_name": "Tirana"},
         {"ipv4_addr_in": "45.142.26.9", "country_code": "al", "city_name": "Tirana"},
@@ -125,6 +126,9 @@ def test_each_way_of_reading_a_list_reaches_the_answers(lists: Path, tmp_path: P
         "80.67.167.81": Result(kind=Kind.TOR, provider=None, city=None, country=None),
         "172.224.226.31": Result(kind=Kind.RELAY, provider="iCloud Private Relay", city="London", country="GB"),
         "2a02:26f7:b007::1": Result(kind=Kind.RELAY, provider="iCloud Private Relay", city="Paris", country="FR"),
+        "3.5.142.7": Result(kind=Kind.AI, provider="Anthropic", city="Ashburn", country="US"),  # in AWS
+        "3.5.142.8": datacenter("AWS", "Ashburn", "US"),
+        "3.5.142.127": Result(kind=Kind.AI, provider="Anthropic", city="Ashburn", country="US"),
         # The exits of a VPN server are beside its address
         "45.142.26.2": mullvad,
         "45.142.26.201": mullvad,
@@ -177,17 +181,18 @@ def test_a_country_becomes_its_iso_code(lists: Path, tmp_path: Path) -> None:
     assert [answer and answer.country for answer in answers] == list(expected.values())
 
 
-def test_tor_wins_then_relay_then_vpn_then_datacenter(lists: Path, tmp_path: Path) -> None:
+def test_tor_wins_then_ai_then_relay_then_vpn_then_datacenter(lists: Path, tmp_path: Path) -> None:
     """The order that the README gives. Each network lies in the one of the next list."""
     build.build(lists, tmp_path / "build")  # the build below replaces its data
     (lists / "tor.txt").write_text("45.142.26.1\n")
-    (lists / "icloud-private-relay.csv").write_text("45.142.26.0/30,GB,GB-EN,London,\n")
+    (lists / "anthropic-sail.toml").write_text('ipv4_prefixes = ["45.142.26.0/30"]')
+    (lists / "icloud-private-relay.csv").write_text("45.142.26.0/29,GB,GB-EN,London,\n")
     # Mullvad has 45.142.26.0/24
     (lists / "aws.json").write_text('{"prefixes": [{"ip_prefix": "45.142.24.0/22"}], "ipv6_prefixes": []}')
     build.build(lists, tmp_path / "build")
     with installed(tmp_path / "build" / FILE, tmp_path / "cache"):
-        answers = [lookup(ip) for ip in ("45.142.26.1", "45.142.26.2", "45.142.26.99", "45.142.24.1")]
-    assert [answer and answer.kind for answer in answers] == ["tor", "relay", "vpn", "datacenter"]
+        answers = [lookup(ip) for ip in ("45.142.26.1", "45.142.26.2", "45.142.26.5", "45.142.26.99", "45.142.24.1")]
+    assert [answer and answer.kind for answer in answers] == ["tor", "ai", "relay", "vpn", "datacenter"]
 
 
 def test_white_space_in_the_name_of_a_city_becomes_one_space(lists: Path, tmp_path: Path) -> None:

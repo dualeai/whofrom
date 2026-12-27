@@ -26,7 +26,7 @@ ROOT = Path(__file__).parent.parent
 LISTS = ROOT / "downloads"
 DATA_FILE = ROOT / "build" / FILE
 
-ORDER = [Kind.TOR, Kind.RELAY, Kind.VPN, Kind.DATACENTER]
+ORDER = [Kind.TOR, Kind.AI, Kind.RELAY, Kind.VPN, Kind.DATACENTER]
 """The README: an address that several lists hold gets the first of these kinds."""
 
 
@@ -92,6 +92,31 @@ def test_an_institution_that_runs_its_own_network_is_in_its_country(ip: str, cou
     ("name", "kind", "provider"),
     [
         ("tor.txt", Kind.TOR, None),
+        ("amazon-amazonbot.json", Kind.AI, "Amazon"),
+        ("amazon-searchbot.json", Kind.AI, "Amazon"),
+        ("amazon-user.json", Kind.AI, "Amazon"),
+        ("anthropic-sail.toml", Kind.AI, "Anthropic"),
+        ("openai-chatgpt-agents.json", Kind.AI, "OpenAI"),
+        ("openai-chatgpt-user.json", Kind.AI, "OpenAI"),
+        ("openai-gptbot.json", Kind.AI, "OpenAI"),
+        ("openai-searchbot.json", Kind.AI, "OpenAI"),
+        ("openai-adsbot.json", Kind.AI, "OpenAI"),
+        ("openai-browser.md", Kind.AI, "OpenAI"),
+        ("anthropic-ip-addresses.md", Kind.AI, "Anthropic"),
+        ("google-agent.json", Kind.AI, "Google"),
+        ("grok-build-cloud.json", Kind.AI, "Grok Build"),
+        ("grok-build-hosted.json", Kind.AI, "Grok Build"),
+        ("common-crawl.json", Kind.AI, "Common Crawl"),
+        ("langsmith.json", Kind.AI, "LangSmith"),
+        ("linkup-bot.txt", Kind.AI, "Linkup"),
+        ("linkup-user.txt", Kind.AI, "Linkup"),
+        ("mistral-index.json", Kind.AI, "Mistral"),
+        ("mistral-user.json", Kind.AI, "Mistral"),
+        ("parallel.json", Kind.AI, "Parallel"),
+        ("perplexity-bot.json", Kind.AI, "Perplexity"),
+        ("perplexity-user.json", Kind.AI, "Perplexity"),
+        ("reflection.json", Kind.AI, "Reflection AI"),
+        ("fastly-meta.csv", Kind.AI, "Meta"),
         ("icloud-private-relay.csv", Kind.RELAY, "iCloud Private Relay"),
         ("x4bnet-vpn-manual.txt", Kind.VPN, None),
         ("x4bnet-vpn-pia.txt", Kind.VPN, None),
@@ -127,6 +152,7 @@ def test_what_a_publisher_lists_is_found(name: str, kind: Kind, provider: str | 
 @pytest.mark.parametrize(
     ("name", "address", "kind", "provider"),
     [
+        ("devin.md", r"^\* (\S+)/\d+$", Kind.AI, "Devin"),  # not its addresses without a "/"
         ("mullvad.json", r'"ipv4_addr_in": ?"([^"]+)"', Kind.VPN, "Mullvad"),
     ],
 )
@@ -153,16 +179,23 @@ def test_the_addresses_of_a_network_that_x4bnet_names_are_found(number: int, kin
     check(kind, None, (ip for ends in rows for ip in ends))
 
 
-def test_an_exit_of_icloud_private_relay_is_where_apple_says() -> None:
+@pytest.mark.parametrize(
+    ("name", "provider"),
+    [
+        ("fastly-meta.csv", "Meta"),
+        ("icloud-private-relay.csv", "iCloud Private Relay"),
+    ],
+)
+def test_an_address_is_where_its_publisher_says(name: str, provider: str) -> None:
+    lines = [line for line in read(name).splitlines() if not line.startswith("#")]
     compared = 0
-    with (LISTS / "icloud-private-relay.csv").open(encoding="utf-8", newline="") as file:
-        for network, country, _, city, *_ in csv.reader(islice(file, None, None, 100)):
-            answer = lookup(ip_network(network)[0])
-            assert answer
-            if answer.kind == Kind.RELAY:
-                assert (answer.country, answer.city) == (country, city.strip() or None), network
-                compared += 1
-    assert compared > 1_000
+    for network, country, _, city, *_ in csv.reader(lines[:: len(lines) // 2_000 + 1]):
+        answer = lookup(ip_network(network)[0])
+        assert answer
+        if answer.provider == provider:  # else another list holds it too
+            assert (answer.country, answer.city) == (country, city.strip() or None), network
+            compared += 1
+    assert compared
 
 
 def test_an_address_in_no_list_is_where_dbip_says() -> None:

@@ -156,6 +156,12 @@ def read_geofeed(path: Path) -> Iterator[Range]:
             yield network_range(network, place(country, city))
 
 
+def read_quoted(path: Path) -> Iterator[Range]:
+    """Every network or address between quotes. Anthropic and Amazon write an address alone, without its "/32"."""
+    for network in re.findall(r'"([\da-fA-F.:/]+)"', path.read_text(encoding="utf-8")):
+        yield network_range(network, None)
+
+
 def read_vultr(path: Path) -> Iterator[Range]:
     for entry in json.loads(path.read_bytes())["subnets"]:
         yield network_range(entry["ip_prefix"], place(entry["alpha2code"], entry["city"]))
@@ -217,11 +223,114 @@ class Source:
     provider: str
     read: Callable[[Path], Iterable[Range]]
     at_least: int
-    """About half of the usual number of networks: with fewer, it is not the list that we know."""
+    """About half of the usual number of networks, or of the fewest that a short list ever held: with fewer, it is
+    not the list that we know."""
 
 
 SOURCES = (
     Source("tor.txt", "https://check.torproject.org/torbulkexitlist", Kind.TOR, "", read_lines, 600),
+    Source(
+        "openai-chatgpt-agents.json", "https://openai.com/chatgpt-agents.json", Kind.AI, "OpenAI", read_networks, 1_700
+    ),
+    Source("openai-chatgpt-user.json", "https://openai.com/chatgpt-user.json", Kind.AI, "OpenAI", read_networks, 180),
+    Source("openai-gptbot.json", "https://openai.com/gptbot.json", Kind.AI, "OpenAI", read_networks, 9),
+    Source("openai-searchbot.json", "https://openai.com/searchbot.json", Kind.AI, "OpenAI", read_networks, 17),
+    Source("openai-adsbot.json", "https://openai.com/adsbot.json", Kind.AI, "OpenAI", read_networks, 1),
+    Source(
+        "openai-browser.md",
+        "https://raw.githubusercontent.com/hyperwatch/database/main/robots/chatgpt-agent.md",
+        Kind.AI,
+        "OpenAI",
+        read_networks,
+        1,
+    ),
+    Source("anthropic-sail.toml", "https://claude.com/.well-known/sail", Kind.AI, "Anthropic", read_quoted, 5),
+    # The whole page: it also holds the addresses where Anthropic answers, and old ones
+    Source(
+        "anthropic-ip-addresses.md",
+        "https://platform.claude.com/docs/en/api/ip-addresses.md",
+        Kind.AI,
+        "Anthropic",
+        read_networks,
+        4,
+    ),
+    # Its addresses without a "/" are not read
+    Source("devin.md", "https://docs.devin.ai/admin/common-issues.md", Kind.AI, "Devin", read_networks, 1),
+    Source(
+        "google-agent.json",
+        "https://developers.google.com/static/crawling/ipranges/user-triggered-agents.json",
+        Kind.AI,
+        "Google",
+        read_networks,
+        9,
+    ),
+    Source(
+        "grok-build-cloud.json",
+        "https://docs.grok.com/build/agents-window/ips.json",
+        Kind.AI,
+        "Grok Build",
+        read_networks,
+        200,
+    ),
+    Source(
+        "grok-build-hosted.json",
+        "https://docs.grok.com/build/agents-window/agent-sdk/egress-ips.json",
+        Kind.AI,
+        "Grok Build",
+        read_networks,
+        25,
+    ),
+    Source(
+        "amazon-amazonbot.json",
+        "https://amzndevresources.com/amazonbot/amazonbot-ip-addresses.json",
+        Kind.AI,
+        "Amazon",
+        read_quoted,
+        260,
+    ),
+    Source(
+        "amazon-searchbot.json",
+        "https://amzndevresources.com/amazonbot/searchbot-ip-addresses.json",
+        Kind.AI,
+        "Amazon",
+        read_quoted,
+        250,
+    ),
+    Source(
+        "amazon-user.json",
+        "https://amzndevresources.com/amazonbot/amznuser-ip-addresses.json",
+        Kind.AI,
+        "Amazon",
+        read_quoted,
+        500,
+    ),
+    Source("common-crawl.json", "https://index.commoncrawl.org/ccbot.json", Kind.AI, "Common Crawl", read_networks, 2),
+    Source(
+        "langsmith.json",
+        "https://docs.langchain.com/langsmith/egress-ip-addresses.json",
+        Kind.AI,
+        "LangSmith",
+        read_networks,
+        45,
+    ),
+    Source("linkup-bot.txt", "https://www.linkup.so/linkupbot-ips.txt", Kind.AI, "Linkup", read_networks, 1),
+    Source("linkup-user.txt", "https://www.linkup.so/linkup-user-ips.txt", Kind.AI, "Linkup", read_networks, 1),
+    Source("mistral-index.json", "https://mistral.ai/mistralai-index-ips.json", Kind.AI, "Mistral", read_networks, 1),
+    Source("mistral-user.json", "https://mistral.ai/mistralai-user-ips.json", Kind.AI, "Mistral", read_networks, 2),
+    Source("parallel.json", "https://docs.parallel.ai/resources/shapbot.json", Kind.AI, "Parallel", read_networks, 5),
+    Source(
+        "perplexity-bot.json", "https://www.perplexity.ai/perplexitybot.json", Kind.AI, "Perplexity", read_networks, 4
+    ),
+    Source(
+        "perplexity-user.json",
+        "https://www.perplexity.ai/perplexity-user.json",
+        Kind.AI,
+        "Perplexity",
+        read_networks,
+        2,
+    ),
+    Source("reflection.json", "https://reflection.ai/bot/ips.json", Kind.AI, "Reflection AI", read_networks, 1),
+    Source("fastly-meta.csv", "https://ip-geolocation.fastly.com/meta-masque", Kind.AI, "Meta", read_geofeed, 1_800),
     Source(
         "icloud-private-relay.csv",
         "https://mask-api.icloud.com/egress-ip-ranges.csv",
@@ -354,7 +463,7 @@ SOURCES = (
 )
 """The first list that holds an address says what is behind it.
 
-README promises the order of the kinds: Tor, relay, VPN, datacenter. Within a kind, X4BNet comes last: it
+README promises the order of the kinds: Tor, AI, relay, VPN, datacenter. Within a kind, X4BNet comes last: it
 names no provider.
 """
 

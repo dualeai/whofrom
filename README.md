@@ -6,7 +6,7 @@
 [![Python](https://img.shields.io/pypi/pyversions/whofrom)](https://pypi.org/project/whofrom/)
 [![License](https://img.shields.io/pypi/l/whofrom)](https://opensource.org/licenses/Apache-2.0)
 
-whofrom tells you where an IP address is and what is behind it: its city and country, whether it belongs to a VPN, a datacenter, a Tor exit or a privacy relay, and the provider's name when it is known. It answers from a file on your machine. You need no account and no API key, and the addresses that you look up never leave your process.
+whofrom tells you where an IP address is and what is behind it: its city and country, whether it belongs to a VPN, a datacenter, an AI platform, a Tor exit or a privacy relay, and the provider's name when it is known. It answers from a file on your machine. You need no account and no API key, and the addresses that you look up never leave your process.
 
 ```python
 from whofrom import lookup
@@ -59,22 +59,28 @@ from whofrom import lookup
 
 def comes_from_a_vpn_or_a_datacenter(ip: str) -> bool:
     answer = lookup(ip)
-    return answer is not None and answer.kind in ("vpn", "datacenter")
+    return answer is not None and answer.kind in ("vpn", "datacenter", "ai")
 ```
 
-An address can be in several lists, such as a VPN that rents its servers in a cloud. It gets the kind and the provider of one of them: `tor` first, then `relay`, `vpn` and `datacenter`.
+AI platforms work from datacenters, but an address gets one kind only: without `ai`, this test misses them.
+
+An address can be in several lists, such as a VPN that rents its servers in a cloud. It gets the kind and the provider of one of them: `tor` first, then `ai`, `relay`, `vpn` and `datacenter`.
 
 | `kind` | The address is | It does not prove |
 |--------|----------------|-------------------|
 | `datacenter` | In a range of a cloud or a hosting provider | That a bot is behind it: a company can send its staff's traffic through a cloud |
 | `vpn` | In a range of a VPN provider | Which customer uses it, or that every VPN is found |
 | `relay` | An exit of iCloud Private Relay | Anything bad: many people use it by default with their iCloud plan |
+| `ai` | In a range that an AI platform uses, for its agents, its crawlers or its other services | That an AI made the request: a person can take control of an agent's browser. Nor what sort of AI: crawlers and agents have the same kind |
 | `tor` | A Tor exit seen by the Tor Project | |
 | `private` | Not on the public internet: a private network, the machine itself, a reserved range | |
-| `None` | In none of the lists | That it is a home connection: whofrom has no list of the proxies that go through homes |
+| `None` | In none of the lists | That it is a home connection: whofrom has no list of the proxies that go through homes. Nor that a person made the request: many AI agents have no public list of addresses, such as the computers of Grok Bot |
 
 - **Provider.** `provider` is the name of the service: AWS, Azure, Cloudflare, DigitalOcean, Fastly, GitHub, Google, Google Cloud, Oracle Cloud, Vultr, Yandex Cloud, iCloud Private Relay, Mullvad or ProtonVPN. For the other datacenters and VPNs, it is `None`: whofrom knows their ranges, not their names.
-- **Place.** `city` and `country` are where the address is most likely used. A [2026 study](https://arxiv.org/abs/2605.21937) measured the source of our places. On fixed networks, half of its answers were within 16 km of the truth. On mobile networks, half were within 207 km. Some errors reach hundreds of kilometres on any network.
+- **Provider, when the kind is `ai`.** It is the platform, not its cloud: Amazon, Anthropic, Common Crawl (whose data trains AI models), Devin, Google, Grok Build (the former Cursor), LangSmith, Linkup, Meta, Mistral, OpenAI, Parallel, Perplexity or Reflection AI.
+- **One name, two kinds.** Google is `ai` or `datacenter`: test `kind` and `provider` together.
+- **Suppliers.** Where no list names the customer, the name is that of the supplier: an AI lab can work from the machines of another company.
+- **Place.** `city` and `country` are where the address is most likely used. A [2026 study](https://arxiv.org/abs/2605.21937) measured the source of our places. On fixed networks, half of its answers were within 16 km of the truth. On mobile networks, half were within 207 km. Some errors reach hundreds of kilometres on any network. Some providers give only the country of a range: `city` is then `None`.
 - **One address, many places.** Some services answer from one address all over the world. `1.1.1.1` gives Sydney.
 - **Visitors behind your proxy.** Look up the visitor's address, not the address of your load balancer, which is often `private`.
 - **IPv4 inside IPv6.** `::ffff:8.8.8.8`, which a server that listens on both protocols sees, gives the answer of `8.8.8.8`.
@@ -116,7 +122,7 @@ The data does not change while a process runs, so an answer that you keep is the
 
 A new version comes out almost every day with the data of the day. The data is as old as the version that you installed, so upgrade to refresh it. Pin the version, and let a tool such as Dependabot or Renovate upgrade it for you: without a pin, a cached Docker layer keeps the old data.
 
-The Tor, VPN and cloud lists change from day to day. The places of DB-IP change once a month. `data_date()` gives the day of your data.
+The Tor, VPN, AI and cloud lists change from day to day. The places of DB-IP change once a month. `data_date()` gives the day of your data.
 
 ## Security and privacy
 
@@ -134,7 +140,7 @@ To report a vulnerability, follow the [security policy](https://github.com/duale
 | `prefetch()` | The `Path` of the data file, downloaded if this machine does not have it yet | `ConfigError`, `TransientError` |
 | `data_date()` | The `date` on which the data was gathered | The same errors of `prefetch()` as `lookup()` |
 
-A `Result` has four fields, each `None` when it is not known: `kind` (a `Kind`), `provider`, `city`, and `country` (the two letters of [ISO 3166-1](https://www.iso.org/iso-3166-country-codes.html), or `XK` for Kosovo). A `Kind` is also a string, so it equals `"vpn"`. New kinds can come in a later version.
+A `Result` has four fields, each `None` when it is not known: `kind` (a `Kind`), `provider`, `city`, and `country` (the two letters of [ISO 3166-1](https://www.iso.org/iso-3166-country-codes.html), or `XK` for Kosovo). A `Kind` is also a string, so it equals `"vpn"`. A later version can bring a new kind, and give it addresses that had another kind.
 
 Both errors are a `WhofromError`:
 
@@ -156,11 +162,14 @@ Both errors are a `WhofromError`:
 
 | Data | Source |
 |------|--------|
-| Places | [IP Geolocation by DB-IP](https://db-ip.com), City Lite, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). iCloud Private Relay, DigitalOcean, Vultr, Mullvad and ProtonVPN: the place in their own list |
+| Places | [IP Geolocation by DB-IP](https://db-ip.com), City Lite, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). For a provider whose own list gives places, such as iCloud Private Relay or Vultr: the place in that list |
 | Tor exits | [The Tor Project](https://check.torproject.org/torbulkexitlist) |
 | ProtonVPN | [tn3w/ProtonVPN-IPs](https://github.com/tn3w/ProtonVPN-IPs), Apache-2.0 |
+| The cloud browser of OpenAI | [hyperwatch/database](https://github.com/hyperwatch/database), Apache-2.0 |
 | Other VPNs and datacenters | [X4BNet/lists_vpn](https://github.com/X4BNet/lists_vpn), MIT, with [IPtoASN](https://iptoasn.com), PDDL 1.0 |
 | Yandex Cloud | [Its documentation](https://github.com/yandex-cloud/docs), CC BY 4.0, and the list of its CDN |
+| Meta | [The list of Fastly](https://ip-geolocation.fastly.com/meta-masque) with Meta in its name |
+| LangSmith | [Its documentation](https://github.com/langchain-ai/docs), MIT |
 | Each other provider | The list that it publishes |
 
 whofrom cuts and merges these lists. [THIRD_PARTY_NOTICES.md](https://github.com/dualeai/whofrom/blob/main/THIRD_PARTY_NOTICES.md) says what changes, and holds the licences.
