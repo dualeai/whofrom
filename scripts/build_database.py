@@ -443,7 +443,7 @@ def check(path: Path, rows: Iterable[Row]) -> int:
 @retry(
     retry=retry_if_exception_type((aiohttp.ClientError, TimeoutError)),
     stop=stop_after_attempt(ATTEMPTS),
-    wait=wait_random_exponential(),
+    wait=wait_random_exponential(multiplier=10),
     before_sleep=before_sleep_log(logger, logging.WARNING),
     reraise=True,
 )
