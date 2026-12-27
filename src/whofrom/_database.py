@@ -1,11 +1,8 @@
 """The data file: one flat file. `write` makes it from rows, and `Database` reads it.
 
-1. What it holds. 2. The parts. 3. A lookup, step by step. 4. How to change the format. 5. What we did not choose.
-Sizes, counts and times are those of the data of 2026-12-26: 7 million rows, 35.1 MB, 12.2 MB with zstd.
 
-
-1. What it holds
-================
+What it holds
+=============
 
 A row is a range of addresses: its first address, and its answer (a `Result`, or None). A range ends where the next
 one starts, so the last row that starts at or before an address is the row of that address. Each lookup is a search
@@ -20,13 +17,13 @@ The layout follows from three facts:
 
 - Python is slow, and `bisect` is written in C. So a lookup has no loop: it is a few calls of `bisect` on sorted
   columns of numbers. The system maps the file in memory, and `memoryview.cast` reads the numbers in place.
-- Few answers, many rows: 170,000 answers for 7 million rows. So a row holds the number of its answer.
+- Many rows share few answers. So a row holds the number of its answer.
 - Numbers of the same sort compress well side by side. So the file has a column for each field, not a record for
   each row.
 
 
-2. The parts
-============
+The parts
+=========
 
         HEAD        the day of the data, the CRC-32 of the parts, then the size of each part
         HEAD_CHECK  CRC-32 of HEAD
@@ -34,107 +31,79 @@ The layout follows from three facts:
 
 All numbers are unsigned and little-endian. The rows of IPv4 come first, then those of IPv6: r is the number of a row.
 
-Starts of IPv4: `index4`, `starts4` (6.9 MB, 3.3 million rows)
-    `index4[n]` is the first row that starts at or after the /16 network n. It has 65,537 numbers: the last one is the
-    count of IPv4 rows. `starts4[r]` is the last 16 bits of the start of row r: the index gives the first 16.
+Starts of IPv4: `index4`, `starts4`
+    `index4[n]` is the first row that starts at or after the /16 network n. One more number, at the end, is the count
+    of IPv4 rows. `starts4[r]` is the last 16 bits of the start of row r: the index gives the first 16.
     When no row starts between the /16 and the address, the row just before holds it: it began in another /16.
 
-Starts of IPv6: `bases6`, `shifts6`, `widths6`, `places6`, `steps6_1`, `_2`, `_4`, `_8` (8.4 MB, 3.7 million rows)
+Starts of IPv6: `bases6`, `shifts6`, `widths6`, `places6`, `steps6_1`, `_2`, `_4`, `_8`
     A row starts at a /64 network: a number of 64 bits. The rows are in blocks of ROWS. Block b starts at the network
     `bases6[b]`, and each of its rows is a step from there. The last `shifts6[b]` bits of all its steps are zero, so
     they are left out. The steps are in the column with 1, 2, 4 or 8 bytes for each number, as `widths6[b]` says
-    (0 to 3), from number `places6[b]` on: a count of numbers, not of bytes. 81 % of the blocks need 1 or 2 bytes.
+    (0 to 3), from number `places6[b]` on: a count of numbers, not of bytes.
     The last row is repeated to fill the last block.
     The first row is network 0. Its numbers are those of IPv4 too: here it starts where IPv4 ends.
 
-Answers: `answers_low`, `answers_high`, `ends`, `texts` (19.4 MB)
+Answers: `answers_low`, `answers_high`, `ends`, `texts`
     The number of an answer has 18 bits. `answers_low[r]` holds the low 16. `answers_high[r // 4]` holds the other 2
     for four rows, the first one in the lowest bits.
     The text of answer a is the UTF-8 bytes `ends[a]` to `ends[a + 1]` of `texts`: "kind TAB provider TAB place". The
     place is the code of the country (2 letters), then the city. What is not known is empty.
-    Answer 0 is an empty text: None. The others come in the order of their first use.
+    Answer 0 is None and answer 1 is CUT: their texts are empty. The others come in the order of their first use.
 
-Cut networks: `side_networks`, `side_halves`, `side_answers` (0.4 MB, 9,123 networks)
-    A few lists give ranges smaller than a /64. The row of such a network has the answer CUT, whose text is empty, and
-    the side table has a row for each part of it: the network, the last 64 bits of the first address, and the answer.
+Cut networks: `side_networks`, `side_halves`, `side_answers`
+    A few lists give ranges smaller than a /64. The row of such a network has the answer CUT, and the side table has a
+    row for each part of it: the network, the last 64 bits of the first address, and the answer.
     The first part starts at 0. The networks after a cut one, up to the next row, have the answer of its last part.
 
 
-3. A lookup, step by step
-=========================
-
-8.8.8.8 is the number 134,744,072: the /16 network 2,056, and 2,056 again for the last 16 bits.
-
-        index4[2056], index4[2057]                      79,548 and 79,605: the row is among these 57, or just before
-        bisect_right(starts4, 2056, 79548, 79605) - 1   row 79,554: it starts at 2,048, so at 8.8.8.0
-        answers_low[79554]                              15,682
-        answers_high[79554 // 4] >> 2 * (79554 % 4) & 3 0
-        0 << 16 | 15682                                 answer 15,682
-        texts[ends[15682] : ends[15683]]                "datacenter TAB Google TAB USMountain View"
-
-2a00:1450:4007:80e::200e is in the network 0x2a0014504007080e.
-
-        bisect_right(bases6, network) - 1               block 43,003, which starts at 0x2a00144800000000
-        (network - base) >> 16                          step 540,679: shifts6 says 16
-        bisect_right(steps6_4, step, 424576, 424640)    the row 52 of the block: widths6 says 2, places6 424,576
-        index4[-1] + 43003 * 64 + 52                    row 6,065,863, then the same as above
-
-
-4. How to change the format
-===========================
+How to change the format
+========================
 
 A version reads only the file of its own release, so the format can change with any version: there is no number of the
 format, and no code for old files. Only a clone of the repository can meet a file of another format, because it takes
-the one of the latest release. The head refuses that file when PARTS has changed, but it does not see that a part has
-another meaning. Until the next release, a clone needs the file that `make build` makes.
+the one of the latest release. The check of the head refuses that file when the number of parts has changed, but not
+when a part has another meaning. Until the next release, a clone needs the file that `make build` makes.
 
 - Change `write` and `Database` together. `Database.rows` reads the whole file without a search. `make build` compares
   it with what was written, and asks `find` for a sample: a difference stops the release. So `write` has no checks of
   its own, but for the order of the rows and the number of answers.
-- 18 bits number MOST_ANSWERS answers. If the lists need more, give each row 4 high bits in place of 2: 1.8 MB more.
+- If the lists need more than MOST_ANSWERS answers, give each row 4 high bits in place of 2.
 - Do not slice a memoryview in `find`: the comment in `__init__` says why.
 
 
-5. What we did not choose
-=========================
-
-"Less" and "more" compare with our file, before and after zstd. "Find" is the time from the number of an address to the
-number of its answer, IPv4 / IPv6: 0.8 / 1.4 us here, on a loaded arm64 machine. A whole `Database.find` also makes the
-`Result`: 1.5 / 2.5 us.
+What we did not choose
+======================
 
 Another store
-    LMDB, until v0.1.0. 275 MB, 36 MB with zstd, and a compiled package to install. `Database.find` took 3.6 / 3.5 us.
-        We lose a format that others test and maintain: this file and its tests are the price.
-    SQLite. 109 MB without the texts, find 1.7 / 1.9 us. The best choice if nobody wants to keep a format of our own.
-    MMDB, the usual format of such data. 92 MB for its tree alone, and 7 to 27 us in Python: the tree has a step for
-        each bit. We lose the tools that read it.
-    Tries (Poptrie), Elias-Fano, Eytzinger order, learned indexes. Fast or small in C, but each needs a loop, and a
-        loop in Python costs more than the whole `bisect`.
+    LMDB: a larger file, slower from Python, and a compiled package to install. But others test and maintain it: with
+        a format of our own, that is our work.
+    SQLite: a larger file. The best choice if nobody wants to keep a format of our own.
+    MMDB, the usual format of such data: a larger file, and slow in Python, because its tree has a step for each bit.
+        We lose the tools that read it.
+    Tries (Poptrie), Elias-Fano, Eytzinger order, learned indexes: each needs a loop, and a loop in Python costs more
+        than the whole `bisect`.
 
-Fewer bytes on the disk
-    Blocks packed by bits. 8 MB less, but 4.5 MB more with zstd, which finds nothing to repeat, and twice the time.
-    "Same answer as 2, 3 or 4 rows before", true for 39 % of the rows. 7.5 MB less, 0.4 MB less with zstd, but 0.8 to
-        1.1 us more.
-    A list of the answers of each 256 rows, and 1 byte for each row. 6 MB less, 0.2 MB less with zstd, 0.3 us more.
-    IPv6 blocks of variable length. 1.9 MB less, 0.1 MB less with zstd, and 20 more lines to choose where to cut.
-    Texts in groups of 32, with one end for each group. 0.5 MB less, 0.2 MB less with zstd, but 1.4 us more: a lookup
-        must split the group.
-    The first two are worth another look with a reader in a compiled language, where a loop costs little.
+A smaller file
+    Blocks packed by bits: a larger download, because zstd finds nothing to repeat.
+    Answers as "the same as some rows before", or as a place in a short list for each group of rows: the download
+        hardly changes, and each lookup does more work. Worth another look with a reader in a compiled language.
+    Texts in groups: a lookup must split the group.
+    IPv6 blocks of variable length: more code, for little.
 
-Fewer bytes to download
-    xz in place of zstd. 1.4 MB less, but 0.6 s more for each install.
-    The two bytes of `starts4` in two columns. 0.9 MB less, but a second search, and more code.
-    The answers in the order of kind, provider, country and use. 0.4 MB less, but each row gets its number twice.
-    A format for the download alone. 2.5 MB less, but 3 s and 920 MB of memory to rebuild the file.
+A smaller download
+    xz in place of zstd: slower to unpack, at each install.
+    The two bytes of `starts4` in two columns: a second search, and more code.
+    Answers numbered by kind, provider and country: the build must number each row twice.
+    A format for the download alone: each install needs much more memory to rebuild the file.
 
-Simpler
-    3 bytes for the number of an answer. One column in place of two, but 5.3 MB more, and `memoryview` has no such type.
-    128 bits for each IPv6 start, and no side table. 9,123 networks need it, and 3.7 million rows would pay for it.
-    One table for the lists and one for the places, as in the sources. The builder would not merge them, but the file
-        is 2 % larger and each lookup searches twice: 0.6 to 1.2 us more.
-    A cache of answers. Only the caller knows which addresses come back: README shows how to add one.
-    A check of the whole file at each start. It takes about 1 ms and reads 35 MB from the disk, so `prefetch` does it,
-        and `lookup` only checks the head and the size.
+Simpler code
+    3 bytes for the number of an answer: a larger file, and `memoryview` has no such type.
+    128 bits for each IPv6 start, and no side table: all the rows would pay for the few networks that need it.
+    One table for the lists and one for the places, as in the sources: each lookup searches twice.
+    A cache of answers: only the caller knows which addresses come back. README shows how to add one.
+    A check of the whole file at each start: it reads all of it from the disk. So `prefetch` does it, and `lookup`
+        only checks the head and the size.
 """
 
 import mmap
@@ -179,11 +148,11 @@ HEAD = Struct(f"<10sI{len(PARTS)}Q")
 HEAD_CHECK = Struct("<I")
 """The CRC-32 of HEAD, right after it."""
 ROWS = 64
-"""The rows of a block of IPv6. With 32 the file is 1 % smaller, but it has twice the blocks to search."""
+"""The rows of a block of IPv6. Smaller blocks make a smaller file, but more blocks to search."""
 CUT = 1
 """The answer that sends a lookup to the side table."""
 MOST_ANSWERS = 1 << 18
-"""What the 18 bits of a row can number: 170,214 are used."""
+"""What the 18 bits of a row can number."""
 IPV4_END = 1 << 32
 """The first number that is not one of IPv4."""
 HALF = (1 << 64) - 1

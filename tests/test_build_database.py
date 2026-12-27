@@ -226,7 +226,7 @@ def test_the_summary_counts_what_each_list_held(lists: Path, tmp_path: Path) -> 
 
 
 def test_two_districts_of_a_city_become_one_range(lists: Path, tmp_path: Path) -> None:
-    """With a range for each district, the file would weigh 12 % more."""
+    """With a range for each district, the file would be larger."""
     rows = "5.39.0.0,5.39.0.255,EU,FR,,Roubaix (Centre),0,0\n5.39.1.0,5.39.1.255,EU,FR,,Roubaix (Nord),0,0\n"
     (lists / "dbip-city-lite-2026-12.csv.gz").write_bytes(gzip.compress(rows.encode()))
     build.build(lists, tmp_path / "build")

@@ -83,7 +83,7 @@ SAMPLE = 1_000
 NETWORK = re.compile(r"[0-9a-fA-F]+[.:][0-9a-fA-F.:]*/\d+")
 """A network in any text, such as "3.5.140.0/22"."""
 PLACES_AT_LEAST = 3_300_000
-"""About half of the places in the file of 2026-12-26, neighbours joined. Each list has its own number, in SOURCES."""
+"""About half of the usual number of places, neighbours joined. Each list has its own number, in SOURCES."""
 COUNTRIES = frozenset(
     line.partition("\t")[0]
     for line in (files("tzdata.zoneinfo") / "iso3166.tab").read_text(encoding="utf-8").splitlines()
@@ -217,7 +217,7 @@ class Source:
     provider: str
     read: Callable[[Path], Iterable[Range]]
     at_least: int
-    """About half of the networks that it held on 2026-12-26: with fewer, it is not the list that we know."""
+    """About half of the usual number of networks: with fewer, it is not the list that we know."""
 
 
 SOURCES = (
@@ -371,7 +371,7 @@ def networks_of(source: Source, folder: Path) -> list[Range]:
 def read_places(path: Path) -> Iterator[Row]:
     """The rows of DB-IP, in order. They leave no gap: an unknown range has a row too, without a country.
 
-    A few places are outside 2000::/3, where `lookup` never asks: they are left out.
+    A place outside 2000::/3 is left out: `lookup` never asks for one.
     """
     after = 0  # a row starts there: the numbers of IPv6 start again at 0
     with gzip.open(path, "rt", encoding="utf-8", newline="") as file:
