@@ -59,6 +59,7 @@ Each list is published by the company that runs or uses the addresses, and keeps
 - [Devin](https://docs.devin.ai/admin/common-issues)
 - [DigitalOcean](https://digitalocean.com/geo/google.csv)
 - [Fastly](https://www.fastly.com/documentation/reference/api/utils/public-ip-list/)
+- [Fastly, for its relay](https://www.fastly.com/documentation/guides/getting-started/concepts/fastly-ip-address-ranges)
 - [Fastly, for Meta](https://ip-geolocation.fastly.com/meta-masque)
 - [GitHub](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-githubs-ip-addresses)
 - [Google and Google Cloud](https://support.google.com/a/answer/10026322)

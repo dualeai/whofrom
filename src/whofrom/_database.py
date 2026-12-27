@@ -167,7 +167,7 @@ class Kind(StrEnum):
     VPN = "vpn"
     """In a range of a VPN provider."""
     RELAY = "relay"
-    """A privacy relay, such as iCloud Private Relay."""
+    """An exit of a relay, such as iCloud Private Relay. AI agents use relays too."""
     AI = "ai"
     """In a range that an AI platform uses. It does not mean that an AI made the request."""
     TOR = "tor"

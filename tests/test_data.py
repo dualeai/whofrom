@@ -117,6 +117,7 @@ def test_an_institution_that_runs_its_own_network_is_in_its_country(ip: str, cou
         ("perplexity-user.json", Kind.AI, "Perplexity"),
         ("reflection.json", Kind.AI, "Reflection AI"),
         ("fastly-meta.csv", Kind.AI, "Meta"),
+        ("fastly-relay.csv", Kind.RELAY, "Fastly"),
         ("icloud-private-relay.csv", Kind.RELAY, "iCloud Private Relay"),
         ("x4bnet-vpn-manual.txt", Kind.VPN, None),
         ("x4bnet-vpn-pia.txt", Kind.VPN, None),
@@ -183,6 +184,7 @@ def test_the_addresses_of_a_network_that_x4bnet_names_are_found(number: int, kin
     ("name", "provider"),
     [
         ("fastly-meta.csv", "Meta"),
+        ("fastly-relay.csv", "Fastly"),
         ("icloud-private-relay.csv", "iCloud Private Relay"),
     ],
 )

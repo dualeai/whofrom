@@ -339,6 +339,9 @@ SOURCES = (
         read_geofeed,
         140_000,
     ),
+    Source(
+        "fastly-relay.csv", "https://ip-geolocation.fastly.com/agent-relay", Kind.RELAY, "Fastly", read_geofeed, 3_700
+    ),
     Source("mullvad.json", "https://api.mullvad.net/www/relays/all/", Kind.VPN, "Mullvad", read_mullvad, 130),
     Source(
         "protonvpn.json",
